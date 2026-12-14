@@ -1,6 +1,6 @@
 # natmapt（定制包组）
 
-上游 [muink/openwrt-natmapt](https://github.com/muink/openwrt-natmapt) `7ee3bcb`
+上游 [muink/openwrt-natmapt](https://github.com/muink/openwrt-natmapt) `7ee3bcb`（已合入 `ea551ff` 的 `define_nic` 修复）
 + [muink/luci-app-natmapt](https://github.com/muink/luci-app-natmapt) `1b023f9`
 的定制版，放在 `wolvth/build` 仓库 `new/luci-app-natmapt/`，供 OpenWrt 直接编译安装。
 
