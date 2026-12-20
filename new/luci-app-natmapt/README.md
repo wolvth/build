@@ -1,8 +1,9 @@
 # natmapt（定制包组）
 
-上游 [muink/openwrt-natmapt](https://github.com/muink/openwrt-natmapt) `7ee3bcb`（已合入 `ea551ff` 的 `define_nic` 修复）
-+ [muink/luci-app-natmapt](https://github.com/muink/luci-app-natmapt) `1b023f9`
+上游 [muink/openwrt-natmapt](https://github.com/muink/openwrt-natmapt) `ea551ff`（2026-12-09，含 `define_nic` `|head -1` 修复；在 `7ee3bcb` 之后）
++ [muink/luci-app-natmapt](https://github.com/muink/luci-app-natmapt) `1b023f9`（2026-11-05）
 的定制版，放在 `wolvth/build` 仓库 `new/luci-app-natmapt/`，供 OpenWrt 直接编译安装。
+设备端实际部署以 `/root/other/natmap` 部署源为准（操作文档见该目录 `README.md`），两边定制文件需同步。
 
 **基准是 natmapt 体系**，不是 OpenWrt 源里的原始 `natmap` / `luci-app-natmap`：
 包名、UCI 配置（`/etc/config/natmap`）、LuCI URL 全部沿用 natmapt。
@@ -12,7 +13,7 @@
 
 ```text
 new/luci-app-natmapt/
-          ├── README.md             # 本文件（唯一文档）
+          ├── README.md             # 本文件
           ├── SHA256SUMS.custom     # 10 个定制文件校验值，在此目录跑 sha256sum -c
           ├── natmapt/              # 核心包：package.mk + files/
           └── luci-app-natmapt/      # 界面包：luci.mk + htdocs/ root/ po/zh_Hans/
@@ -23,48 +24,52 @@ new/luci-app-natmapt/
 
 ## 为什么定制
 
-上游功能完整，但这套设备环境有五个痛点：
+上游功能完整，这套设备环境的痛点与后续加固：
 
-1. 日志混在 syslog，无法单独排查 → 独立日志文件 + Log 页面。
-2. 涉及network的任何变动，都会重启全部实例、重跑所有回调 → 收窄触发器 + 增量 reload。
+1. 日志混在 syslog，无法单独排查 → 独立日志文件 + Log 页面（FIFO/awk 时间戳 + `logger` shim）。
+2. 涉及 network 的任何变动都会重启全部实例、重跑所有回调 → 收窄触发器 + `wan_refresh` 逐设备指纹 + 增量 reload。
 3. 单实例重启波及同接口所有实例（上游都绑 `br-lan`）→ 删 `br-lan`，只绑 `bind_ifname`。
-4. 开机 WAN 拨号慢，实例先崩 → 等接口就绪 + 一次性 booted 标记。
+4. 开机 WAN 拨号慢，实例先崩 → 等接口就绪 + 一次性 booted 标记 + 空指纹自愈。
 5. procd 5 次/小时就放弃重启 → `respawn 3600 5 0`，永不放弃。
+6. 网络异常/通知：多 WAN 部分断线指纹修复、firewall 配置触发 `fw_refresh`、通知/DDNS/custom 按映射去重、后台重试代际守卫、RWFW 自重启后置 + 收敛保护、校验错误入专用日志、30 分钟心跳。
 
-保留单实例刷新等手动语义，但改用显式命令，不再依赖 `reload` 的空串/无参魔法分派。
+保留单实例刷新等手动语义，但改用显式命令（`resync`/`restart_all`/`restart_instance`/`fw_refresh`），不再依赖 `reload` 的空串/无参魔法分派。
 
 ## 两个子包
 
-| 子包 | 产物 | 依赖 |
+| 子包 | 产物 | 当前 Makefile 依赖 |
 | --- | --- | --- |
 | `natmapt/` | `natmapt 20261109-r2`（target）+ 4 个可选脚本包 | `+curl +jsonfilter +bash` |
 | `luci-app-natmapt/` | `luci-app-natmapt` + `luci-i18n-natmapt-zh-cn` | `+luci-base +coreutils-timeout` |
 
-依赖全在 OpenWrt 官方 feeds，无需三方源。界面包 include 官方 `luci.mk`，
-po 只放 `zh_Hans/natmap.po`，中文翻译包自动生成、无需手选。
+界面包 include 官方 `luci.mk`，po 只放 `zh_Hans/natmap.po`，中文翻译包自动生成。
 Telegram 加固通知脚本随核心包安装（上游拆成独立包，这里提升进核心，避免漏装后通知静默失败）。
+
+> 已知依赖缺口（暂未处理）：核心未声明 `+jq`（Telegram 脚本运行需要，本机由其他包提供）；界面包未声明 `+natmapt`；核心内置 `Telegram` 与 feed 的 `natmapt-notify-script-telegram` 文件归属重叠。
 
 ## 定制文件（10 个，相对上游）
 
 | 文件（相对本目录） | 改动 |
 | --- | --- |
-| `natmapt/files/natmap.init` | 独立日志 + FIFO 时间戳、开机等 WAN、wan_refresh 指纹、显式服务命令、respawn 3600/5/0、孤儿回收、状态页心跳、DNAT 跳过无 zone 设备 |
-| `natmapt/files/natmap-update.sh` | 状态文件原子写、产生者回收、notify 模板 sed 转义 |
+| `natmapt/files/natmap.init` | 独立日志 + FIFO 时间戳、`natmap_err` 校验错误入专用日志、开机等 WAN、`wan_refresh` 逐设备指纹、firewall/interface 触发器、显式服务命令、`respawn 3600 5 0`、孤儿回收、30 分钟心跳、DNAT 跳过无 zone 设备、可选脚本降级 |
+| `natmapt/files/natmap-update.sh` | 状态文件原子写、产生者回收、notify 模板 sed 转义 + `<ip4p>`、回调按映射去重、后台重试代际守卫、RWFW 后置 + 60s/2 次收敛保护 |
 | `natmapt/files/lib/natmap/bin/logger` | 回调输出写 `/var/log/natmap.log` 而非 syslog（新增） |
-| `natmapt/files/notify/Telegram` | HTTP 状态码校验、HTML 转义、jq 构造 payload、429 retry_after 退避、按 bind_ifname 标注运营商 |
+| `natmapt/files/notify/Telegram` | HTTP 状态码校验、4xx rc=2 不重试、HTML 转义、jq 构造 payload、429 `retry_after` 退避、按 `bind_ifname` 标注运营商（可用 `notify_tokens` 的 `IFNAME_LABEL_*` 覆盖） |
 | `natmapt/files/client/qBittorrent` | curl 静默 + 超时/重试、改端口 `-o /dev/null`、logout 由 `-I` 改 `-X POST`、空 cookie 返回 1 |
 | `luci-app-natmapt/htdocs/.../view/natmap.js` | 全局 Reload → `resync`；行内 ↻ → `restart_instance` 并刷新 |
-| `luci-app-natmapt/htdocs/.../view/natmap/log.js` | 日志查看/过滤/暂停/清空，rpc 抖动不清屏（新增） |
+| `luci-app-natmapt/htdocs/.../view/natmap/log.js` | 日志查看/过滤/暂停/清空，rpc 抖动不清屏（新增）；界面词条已入 `po/zh_Hans/natmap.po` |
 | `luci-app-natmapt/htdocs/.../status/include/72_natmap.js` | 状态页加转发模式/目标/目标端口三列 |
 | `luci-app-natmapt/root/.../menu.d/luci-app-natmap.json` | firstchild + config/log 两个标签 |
-| `luci-app-natmapt/root/.../rpcd/acl.d/luci-app-natmap.json` | 四条显式命令逐条放行 + 日志文件读写 |
+| `luci-app-natmapt/root/.../rpcd/acl.d/luci-app-natmap.json` | 显式命令逐条放行（含无参 `resync`/`restart_all` 精确条目）+ 日志文件 `/var/log` 与 `/tmp/log` 双路径 `list/read/write` |
 
 其余文件（common.sh、Cloudflare、ntfy、Pushbullet、Pushover、Transmission、Deluge、
-ucode 后端、natcheck.sh、zh_Hans po）与上游 `7ee3bcb` / `1b023f9` 完全一致。
+ucode 后端、natcheck.sh）与上游 `ea551ff` / `1b023f9` 完全一致；`po/zh_Hans/natmap.po` 为上游 `1b023f9` 基础上追加定制界面词条。
 校验值统一放在本目录 `SHA256SUMS.custom`。
 
 ## 上游与许可
 
-- 核心：[muink/openwrt-natmapt](https://github.com/muink/openwrt-natmapt) `7ee3bcb`（MIT）
+- 核心：[muink/openwrt-natmapt](https://github.com/muink/openwrt-natmapt) `ea551ff`（MIT；基于 `7ee3bcb`）
 - 界面：[muink/luci-app-natmapt](https://github.com/muink/luci-app-natmapt) `1b023f9`（Apache-2.0）
 - 二进制：[heiher/natmap](https://github.com/heiher/natmap) `20261109`（MIT）
+
+> 上游 luci `c251ac9`（2026-12-19）新增的 log view 基于 `logread` 按实例读 syslog，与本定制的独立文件日志（`/var/log/natmap.log`）数据源冲突，**明确不采用**；本仓库上游锚点保持 `1b023f9`，后续只关注 `config.js`（上游已重命名为 `natmap/config.js`）的变更。

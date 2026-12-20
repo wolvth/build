@@ -18,6 +18,8 @@
 # ---- 接口 → 运营商标签映射（要改线路标识只改这里）----
 # 变量名 = IFNAME_LABEL_<bind_ifname 中的非字母数字换成下划线>，值 = 通知里显示的标签
 # 例：bind_ifname=pppoe-wan → IFNAME_LABEL_pppoe_wan；新增接口照此格式加一行即可。
+# 也可以在 LuCI 的 notify_tokens 里加 `IFNAME_LABEL_pppoe_wan=电信` 覆盖（后面的
+# eval "$tokens" 会覆盖这里的默认值），无需改脚本。
 # 接法对调时把下面两行的值互换。
 # 通知格式 [标签/接口名]：映射命中时如 [移动/pppoe-wan]；未命中时只有接口名如 [pppoe-ct]。
 IFNAME_LABEL_pppoe_wan='移动'
@@ -139,8 +141,9 @@ while :; do
 		;;
 	4??)
 		# 其余 4xx 是请求本身的问题（token/chat_id/消息格式），重试不会成功
+		# rc=2 告诉 update.sh 的 _retry：这是永久失败，外层也不要再重试
 		log "请求被拒绝(HTTP ${status}), 不再重试: ${detail}"
-		exit 1
+		exit 2
 		;;
 	*)
 		# 5xx / 000(连接失败、DNS 未就绪、超时) —— 可重试

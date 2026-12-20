@@ -7,13 +7,16 @@
 				"/etc/natmap/notify": [ "list" ],
 				"/etc/natmap/ddns": [ "list" ],
 				"/etc/init.d/natmap reload *": [ "exec" ],
+				"/etc/init.d/natmap resync": [ "exec" ],
 				"/etc/init.d/natmap resync *": [ "exec" ],
+				"/etc/init.d/natmap restart_all": [ "exec" ],
 				"/etc/init.d/natmap restart_all *": [ "exec" ],
 				"/etc/init.d/natmap restart_instance *": [ "exec" ],
 				"/var/run/natmap/*": [ "read" ],
 				"/tmp/run/natmap/*": [ "read" ],
 				"/tmp/natmap-natBehavior": [ "read" ],
-				"/var/log/natmap.log": [ "read" ],
+				"/var/log/natmap.log": [ "list", "read" ],
+				"/tmp/log/natmap.log": [ "list", "read" ],
 				"/usr/libexec/natmap/natcheck.sh": [ "exec" ]
 			},
 			"ubus": {
@@ -24,7 +27,8 @@
 		},
 		"write": {
 			"file": {
-				"/var/log/natmap.log": [ "write" ]
+				"/var/log/natmap.log": [ "write" ],
+				"/tmp/log/natmap.log": [ "write" ]
 			},
 			"uci": ["natmap"]
 		}

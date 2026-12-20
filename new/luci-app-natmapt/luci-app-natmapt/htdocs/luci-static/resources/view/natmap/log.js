@@ -52,10 +52,10 @@ return view.extend({
 			'placeholder': _('Filter logs...')
 		});
 
-		// natmap itself and the callback scripts write straight to the log fd,
-		// so only `logger` shim lines carry a real timestamp. Walk oldest ->
-		// newest and carry the nearest known timestamp forward, marking
-		// inferred ones use the same bracket format for a uniform view.
+		// Normal writers already carry a native timestamp (FIFO+awk wrapper,
+		// logger shim, natmap_log); this only backfills the rare bypass path
+		// (e.g. mkfifo fallback or direct appends) with the nearest previous
+		// timestamp using the same bracket format.
 		function decorate(lines) {
 			var carried = '';
 			var out = [];
@@ -153,7 +153,7 @@ return view.extend({
 					box,
 					E('div', { 'style': 'text-align:right;margin-top:5px;' },
 						E('small', {},
-							'最新在下；无原生时间戳的行沿用最近一条带时间戳记录的时间。每 %s 秒自动刷新。'.format(L.env.pollinterval)))
+							_('Newest at bottom. Refreshes every %s seconds.').format(L.env.pollinterval)))
 				])
 			])
 		]);

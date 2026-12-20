@@ -496,3 +496,49 @@ msgstr ""
 
 #~ msgid "Refresh client listen port"
 #~ msgstr "刷新客户端监听端口"
+
+msgid "Max seconds to wait for the WAN at boot (default 60, 0 = default)."
+msgstr "开机时等待 WAN 就绪的最长秒数（默认 60，0 表示使用默认值）。"
+
+msgid "NATMap Log"
+msgstr "NATMap 日志"
+
+msgid "Collecting data…"
+msgstr "正在收集数据…"
+
+msgid "Filter logs..."
+msgstr "过滤日志..."
+
+msgid "Log is empty."
+msgstr "日志为空。"
+
+msgid "Log file does not exist or is empty."
+msgstr "日志文件不存在或为空。"
+
+msgid "Pause Refresh"
+msgstr "暂停刷新"
+
+msgid "Resume Refresh"
+msgstr "继续刷新"
+
+msgid "Clear Log"
+msgstr "清空日志"
+
+msgid "Are you sure you want to clear the log file?"
+msgstr "确定要清空日志文件吗？"
+
+msgid "Cancel"
+msgstr "取消"
+
+msgid "Clear"
+msgstr "清空"
+
+msgid "Error"
+msgstr "错误"
+
+msgid "Failed to clear log: %s"
+msgstr "清空日志失败：%s"
+
+msgid "Newest at bottom. Refreshes every %s seconds."
+msgstr "最新在下。每 %s 秒自动刷新。"
+

@@ -5,7 +5,7 @@
 START=97
 STOP=90
 USE_PROCD=1
-EXTRA_COMMANDS="wan_refresh resync restart_all restart_instance"
+EXTRA_COMMANDS="wan_refresh resync restart_all restart_instance fw_refresh"
 
 # natmap
 [ -x "$(command -v  nft)" ] && FW='fw4' || FW='fw3'
@@ -34,6 +34,16 @@ natmap_log() {
         [ -d "$dir" ] || mkdir -p "$dir" 2>/dev/null || return 0
         printf '[%s] [natmap] %s\n' \
                 "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$LOG_FILE" 2>/dev/null
+}
+
+# Report an init-side validation/operational error: keep the original stderr
+# line for syslog, and also append it to the dedicated natmap log so the LuCI
+# Log tab shows why an instance failed to start.
+natmap_err() {
+        local _msg
+        _msg="$(basename "${initscript:-$0}"): $*"
+        >&2 printf '%s\n' "$_msg"
+        natmap_log "$_msg"
 }
 
 config_load "$NAME"
@@ -93,7 +103,7 @@ define_nic
 
 # define global var: GLOBAL_*
 define_global() {
-        [ "$2" == "0" ] || { >&2 echo "$(basename $0): section $1 validation failed"; return 1; }
+        [ "$2" == "0" ] || { natmap_err "section $1 validation failed"; return 1; }
 
         local error=0
         local v ucivv="enable def_tcp_stun def_udp_stun def_http_server def_fwmark_value def_tcp_interval def_udp_interval def_udp_stun_cycle"
@@ -461,8 +471,22 @@ wan_refresh() {
         # A device disappeared (ifdown). Reloading now would make
         # launcher() fail on an empty bind_ip and procd would stop the
         # affected instances. Wait for the ifup event instead.
-        [ "$(printf '%s\n' "$now" | wc -l)" -lt \
-          "$(printf '%s\n' "$old" | wc -l)" ] && return 0
+        #
+        # Only skip when every entry in the new fingerprint already existed
+        # unchanged in the old one (the only difference is removed devices).
+        # Comparing line counts alone missed the case where one WAN went down
+        # and the remaining WAN changed address: the new fingerprint is
+        # shorter too, so the change was ignored and DNAT dest_ip stayed stale
+        # until the dead WAN returned.
+        local _line _only_removed=1
+        for _line in $now; do
+                [ -n "$_line" ] || continue
+                if ! printf '%s\n' "$old" | grep -Fxq "$_line"; then
+                        _only_removed=0
+                        break
+                fi
+        done
+        [ "$_only_removed" = 1 ] && return 0
 
         printf '%s' "$now" > "$fp"
         natmap_log "WAN address/ifindex changed, refreshing firewall data"
@@ -530,11 +554,11 @@ reap_removed_sections() {
 
 # err_msg__empty <section> <option>
 err_msg__empty() {
-        >&2 echo "$(basename $0): section $1 option $2 cannot be empty"
+        natmap_err "section $1 option $2 cannot be empty"
 }
 
 launcher() {
-        [ "$2" = 0 ] || { >&2 echo "$(basename $0): section $1 validation failed"; return 1; }
+        [ "$2" = 0 ] || { natmap_err "section $1 validation failed"; return 1; }
         [ "$enable" = 0 ] && return 0
 
         # global options
@@ -561,7 +585,7 @@ launcher() {
                 ipv6) network_get_device ifname "$DEF_WAN6";;
         esac
         local bind_ifname=${bind_ifname:-$ifname}
-        [ -z "$bind_ifname" ] && >&2 echo "$(basename $0): section $1 option bind_ifname parsing failed, there may be no $family network connection" && let error++
+        [ -z "$bind_ifname" ] && natmap_err "section $1 option bind_ifname parsing failed, there may be no $family network connection" && let error++
         case "$family" in
                 ipv4)
                         eval "bind_ip=\"\${NIC_${bind_ifname//[[:punct:]]/_}%/*}\""
@@ -572,26 +596,26 @@ launcher() {
                         lan_addr="${NIC6_br_lan%/*}"
                 ;;
         esac
-        [ -z "$bind_ip" ] && >&2 echo "$(basename $0): section $1 option bind_ip parsing failed, there may be no $family network connection" && let error++
+        [ -z "$bind_ip" ] && natmap_err "section $1 option bind_ip parsing failed, there may be no $family network connection" && let error++
         [ -z "$port" ] && err_msg__empty $1 port && let error++
-        grep -qE '^([1-9]\d*)(-([1-9]\d*))?$' <<< "$port" || { >&2 echo "$(basename $0): section $1 option port '$port' is invalid"; let error++; }
-        [ -z "$fwmark_value" -o -n "$(fwmark_match "$fwmark_value")" ] || { >&2 echo "$(basename $0): section $1 option fwmark_value '$fwmark_value' is invalid"; let error++; }
+        grep -qE '^([1-9]\d*)(-([1-9]\d*))?$' <<< "$port" || { natmap_err "section $1 option port '$port' is invalid"; let error++; }
+        [ -z "$fwmark_value" -o -n "$(fwmark_match "$fwmark_value")" ] || { natmap_err "section $1 option fwmark_value '$fwmark_value' is invalid"; let error++; }
         ## forward
         if   [ "$forward" = 1 ]; then
-                [ "$forward_mode" = "dnat" -a "$family" = "ipv6" ] && >&2 echo "$(basename $0): section $1 option forward_mode 'dnat' not support under IPv6" && let error++
+                [ "$forward_mode" = "dnat" -a "$family" = "ipv6" ] && natmap_err "section $1 option forward_mode 'dnat' not support under IPv6" && let error++
                 [ "$forward_mode" != "dnat" ] && natloopback=0
                 if [ -n "$forward_target" ]; then
                         if [ -n "$(hostname_match "$forward_target")" -a -z "$(ip_match ipv4 "$forward_target")" ]; then
                                 # hostname
-                                [ "$forward_mode" = "dnat" ] && >&2 echo "$(basename $0): section $1 option forward_target '$forward_target', hostname not support under DNAT mode" && let error++
+                                [ "$forward_mode" = "dnat" ] && natmap_err "section $1 option forward_target '$forward_target', hostname not support under DNAT mode" && let error++
                         else
                                 # ipaddr(1)
                                 [ -n "$(grep -E "^127(\.\d+){3}" <<< $forward_target)" -o "$forward_target" = "::1" ] && forward_target="$lan_addr"
                                 [ -n "$(grep -E "^0(\.\d+){3}"   <<< $forward_target)" -o "$forward_target" = "::" ] && forward_target="$bind_ip"
                                 if [ -n "$forward_target" ]; then
-                                        [ -z "$(ip_match "$family" "$forward_target")" ] && >&2 echo "$(basename $0): section $1 option forward_target '$forward_target' not a $family address" && let error++
+                                        [ -z "$(ip_match "$family" "$forward_target")" ] && natmap_err "section $1 option forward_target '$forward_target' not a $family address" && let error++
                                 else
-                                        >&2 echo "$(basename $0): section $1 option forward_target parsing failed, there may be no $family network connection"; let error++
+                                        natmap_err "section $1 option forward_target parsing failed, there may be no $family network connection"; let error++
                                 fi
                         fi
                 else
@@ -602,20 +626,33 @@ launcher() {
                 natloopback=0
                 unset forward_target forward_port
         fi
-        ## refresh
+        ## refresh (optional feature: a broken client script must not block
+        ## the port mapping itself)
         if [ "$refresh" = 1 ]; then
-                [ -x "$clt_script" ] || { >&2 echo "$(basename $0): section $1 option clt_script '$clt_script' is empty or non-executable"; let error++; }
-                [ -z "$clt_web_port" ] && err_msg__empty $1 clt_web_port && let error++
+                if [ ! -x "$clt_script" ]; then
+                        natmap_err "section $1 option clt_script '$clt_script' is empty or non-executable, refresh disabled"
+                        refresh=0
+                elif [ -z "$clt_web_port" ]; then
+                        natmap_err "section $1 option clt_web_port cannot be empty, refresh disabled"
+                        refresh=0
+                fi
         fi
-        ## notify
+        ## notify (optional: disable instead of failing the whole instance)
         if [ "$notify_enable" = 1 ]; then
-                [ -x "$notify_script" ] || { >&2 echo "$(basename $0): section $1 option notify_script '$notify_script' is empty or non-executable"; let error++; }
+                if [ ! -x "$notify_script" ]; then
+                        natmap_err "section $1 option notify_script '$notify_script' is empty or non-executable, notify disabled"
+                        notify_enable=0
+                fi
         fi
-        ## ddns
+        ## ddns (optional: disable instead of failing the whole instance)
         if [ "$ddns_enable" = 1 ]; then
-                [ -x "$ddns_script" ] || { >&2 echo "$(basename $0): section $1 option ddns_script '$ddns_script' is empty or non-executable"; let error++; }
-                if [ -n "$ddns_srv" ]; then
-                        [ -z "$ddns_srv_serv" ] && err_msg__empty $1 ddns_srv_serv && let error++
+                if [ ! -x "$ddns_script" ]; then
+                        natmap_err "section $1 option ddns_script '$ddns_script' is empty or non-executable, ddns disabled"
+                        ddns_enable=0
+                elif [ -n "$ddns_srv" ] && [ -z "$ddns_srv_serv" ]; then
+                        natmap_err "section $1 option ddns_srv_serv cannot be empty, ddns disabled"
+                        ddns_enable=0
+                elif [ -n "$ddns_srv" ]; then
                         local ddns_srv_target=${ddns_srv_target:-$ddns_srv}
                 fi
         fi
@@ -642,6 +679,15 @@ service_triggers() {
         # reloads only when the WAN ifindex/IPv4 actually changed.
         # (procd's 'netdev' is not an event subscription.)
         procd_add_reload_trigger "$NAME"
+        # Firewall zone/device edits must recompute the DNAT src zone, but a
+        # normal reload trigger would loop: start_service() calls
+        # service_started() -> procd_set_config_changed firewall -> config.change
+        # firewall -> reload -> start_service() ... So use a dedicated action
+        # that re-submits definitions WITHOUT service_started, then reloads fw4
+        # once explicitly (fw4 reload does not emit config.change).
+        procd_open_trigger
+        _procd_add_config_trigger "config.change" "firewall" /etc/init.d/natmap fw_refresh
+        procd_close_trigger
         procd_add_raw_trigger "interface.*" 1000 /etc/init.d/natmap wan_refresh
 
         procd_add_validation validate_section_natmap
@@ -778,6 +824,9 @@ start_service() {
         # boot/reload is not mistaken for an address change.
         mkdir -p "$STATUS_PATH" 2>/dev/null
         wan_fingerprint > "${STATUS_PATH}/.wan_fp" 2>/dev/null
+        # Remember which firewall config this definition was built against;
+        # fw_refresh() only resubmits when /etc/config/firewall really changed.
+        [ -z "$sid" ] && md5sum /etc/config/firewall 2>/dev/null | cut -d' ' -f1 > "${STATUS_PATH}/.fw_hash" 2>/dev/null
 
         # Heartbeat: natmap only writes when the public address/port changes, so
         # without this the log stays empty for hours and looks broken.
@@ -790,14 +839,21 @@ start_service() {
                 mkdir -p "$(dirname "$LOG_FILE")" 2>/dev/null
                 procd_open_instance "log_guard"
                 procd_set_param command /bin/sh -c "
+                        hb=0
                         while true; do
                                 sleep 60
+                                hb=\$((hb + 1))
                                 [ -f '$LOG_FILE' ] || continue
                                 size=\$(wc -c < '$LOG_FILE' 2>/dev/null || echo 0)
                                 if [ \"\$size\" -gt $LOG_MAX_BYTES ]; then
                                         tail -n $LOG_KEEP_LINES '$LOG_FILE' > '$LOG_FILE.tmp' 2>/dev/null &&
                                         cat '$LOG_FILE.tmp' > '$LOG_FILE' 2>/dev/null
                                         rm -f '$LOG_FILE.tmp'
+                                fi
+                                if [ \"\$hb\" -ge 30 ]; then
+                                        hb=0
+                                        n=\$(pgrep -f '^/usr/bin/natmap' 2>/dev/null | wc -l)
+                                        printf '[%s] [natmap] heartbeat: %s natmap instances running\n' \"\$(date '+%Y-%m-%d %H:%M:%S')\" \"\$n\" >> '$LOG_FILE' 2>/dev/null
                                 fi
                         done
                 "
@@ -821,6 +877,25 @@ resync() {
         # files are reaped by update.sh when the replacement instance writes
         # its own status, so no "sleep and guess" cleanup is needed here.
         start
+}
+
+fw_refresh() {
+        # Re-submit definitions after a firewall config change, then let fw4
+        # pick up any changed natmap firewall data. Deliberately does NOT call
+        # service_started() (which would emit config.change firewall and loop).
+        #
+        # config.change firewall events are also emitted by natmap itself via
+        # service_started()/service_stopped() -> procd_set_config_changed
+        # firewall. Compare the firewall config hash saved by start_service()
+        # so only a real /etc/config/firewall edit triggers a resubmit (this
+        # also guarantees a stop event can never resurrect a stopped service).
+        local _cur _old
+        _cur="$(md5sum /etc/config/firewall 2>/dev/null | cut -d' ' -f1)"
+        _old="$(cat "$STATUS_PATH/.fw_hash" 2>/dev/null)"
+        [ -n "$_cur" ] && [ "$_cur" = "$_old" ] && return 0
+        rc_procd start_service
+        printf '%s' "$_cur" > "$STATUS_PATH/.fw_hash" 2>/dev/null
+        /etc/init.d/firewall reload >/dev/null 2>&1
 }
 
 restart_all() {
@@ -849,6 +924,22 @@ reload_service() {
 }
 
 service_started() { procd_set_config_changed firewall; }
+
+# Abort pending background notify/ddns/custom retries for stopped instance(s):
+# update.sh guards every retry against .gen.<sid>, so removing the marker makes
+# stale retries exit instead of firing after a stop/disable/restart.
+stop_service() {
+        local _sid="${1:-}"
+        if [ -n "$_sid" ]; then
+                rm -f "$STATUS_PATH/.gen.$_sid" "$STATUS_PATH/.notified.$_sid" \
+                      "$STATUS_PATH/.ddns.$_sid" "$STATUS_PATH/.custom.$_sid" \
+                      "$STATUS_PATH/.rwfw.$_sid" 2>/dev/null
+        else
+                rm -f "$STATUS_PATH"/.gen.* "$STATUS_PATH"/.notified.* \
+                      "$STATUS_PATH"/.ddns.* "$STATUS_PATH"/.custom.* \
+                      "$STATUS_PATH"/.rwfw.* 2>/dev/null
+        fi
+}
 
 # Runs AFTER procd_kill, i.e. when the instances are really gone.
 service_stopped() {
