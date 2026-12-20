@@ -7,7 +7,7 @@ on:
       repo_branch:
         description: 'OpenWrt Source Branch'
         required: true
-        default: 'v25.12.6'
+        default: 'v25.12.7'
       config_file:
         description: 'Config File Name (in config/)'
         required: true
@@ -40,7 +40,7 @@ on:
         description: '开启 VPS 私人同步'
         type: boolean
         required: false
-        default: false
+        default: true
 
       refresh_honk_assets:
         description: '刷新 honk 核心版本与 Doona 面板'
