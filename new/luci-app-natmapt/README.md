@@ -51,13 +51,13 @@ Telegram 加固通知脚本随核心包安装（上游拆成独立包，这里�
 
 | 文件（相对本目录） | 改动 |
 | --- | --- |
-| `natmapt/files/natmap.init` | 独立日志 + FIFO 时间戳、`natmap_err` 校验错误入专用日志、开机等 WAN、`wan_refresh` 逐设备指纹、firewall/interface 触发器、显式服务命令、`respawn 3600 5 0`、孤儿回收、30 分钟心跳、DNAT 跳过无 zone 设备、可选脚本降级 |
-| `natmapt/files/natmap-update.sh` | 状态文件原子写、产生者回收、notify 模板 sed 转义 + `<ip4p>`、回调按映射去重、后台重试代际守卫、RWFW 后置 + 60s/2 次收敛保护 |
+| `natmapt/files/natmap.init` | 独立日志 + FIFO/`awk` 时间戳 + `logger` shim、`natmap_err` 校验错误入专用日志、开机等 WAN（booted 标记 + 空指纹自愈）、`wan_refresh` 逐设备指纹（多 WAN 部分断线修复）、触发器（`config.change` / `firewall`→`fw_refresh` 哈希守卫 / `interface.*`）、显式命令 `resync`/`restart_all`/`restart_instance`/`fw_refresh`、`respawn 3600 5 0`、状态文件按 `comm` 回收、`log_guard` 2MB/1000 行轮转 + 30 分钟心跳、DNAT 跳过无 zone 设备、可选脚本降级 |
+| `natmapt/files/natmap-update.sh` | 状态文件原子写 + 同 sid 死 PID 回收、REFRESH/通知/DDNS/custom 先于 RWFW 自重启（后台化）、按映射 key 去重（`.notified/.ddns/.custom`）、后台重试代际守卫（`.gen`）、Telegram 4xx rc=2 停止外层重试、RWFW 60s 内最多 2 次收敛保护、notify 模板 sed 转义 + `<ip4p>` |
 | `natmapt/files/lib/natmap/bin/logger` | 回调输出写 `/var/log/natmap.log` 而非 syslog（新增） |
 | `natmapt/files/notify/Telegram` | HTTP 状态码校验、4xx rc=2 不重试、HTML 转义、jq 构造 payload、429 `retry_after` 退避、按 `bind_ifname` 标注运营商（可用 `notify_tokens` 的 `IFNAME_LABEL_*` 覆盖） |
-| `natmapt/files/client/qBittorrent` | curl 静默 + 超时/重试、改端口 `-o /dev/null`、logout 由 `-I` 改 `-X POST`、空 cookie 返回 1 |
+| `natmapt/files/client/qBittorrent` | curl 静默 + 超时/重试、Cookie 兼容 `SID`/`QBT_SID_<port>`、改端口 `-o /dev/null`、logout 由 `-I` 改 `-X POST`、空 cookie 返回 1 |
 | `luci-app-natmapt/htdocs/.../view/natmap.js` | 全局 Reload → `resync`；行内 ↻ → `restart_instance` 并刷新 |
-| `luci-app-natmapt/htdocs/.../view/natmap/log.js` | 日志查看/过滤/暂停/清空，rpc 抖动不清屏（新增）；界面词条已入 `po/zh_Hans/natmap.po` |
+| `luci-app-natmapt/htdocs/.../view/natmap/log.js` | 日志查看/过滤/暂停/清空（`stat` 比对，rpc 抖动不清屏）（新增）；界面词条已入 `po/zh_Hans/natmap.po` |
 | `luci-app-natmapt/htdocs/.../status/include/72_natmap.js` | 状态页加转发模式/目标/目标端口三列 |
 | `luci-app-natmapt/root/.../menu.d/luci-app-natmap.json` | firstchild + config/log 两个标签 |
 | `luci-app-natmapt/root/.../rpcd/acl.d/luci-app-natmap.json` | 显式命令逐条放行（含无参 `resync`/`restart_all` 精确条目）+ 日志文件 `/var/log` 与 `/tmp/log` 双路径 `list/read/write` |
@@ -65,6 +65,8 @@ Telegram 加固通知脚本随核心包安装（上游拆成独立包，这里�
 其余文件（common.sh、Cloudflare、ntfy、Pushbullet、Pushover、Transmission、Deluge、
 ucode 后端、natcheck.sh）与上游 `ea551ff` / `1b023f9` 完全一致；`po/zh_Hans/natmap.po` 为上游 `1b023f9` 基础上追加定制界面词条。
 校验值统一放在本目录 `SHA256SUMS.custom`。
+
+设备部署源 `/root/other/natmap` 另随附由本目录 `po/zh_Hans/natmap.po` 编译的 `natmap.zh-cn.lmo`，并把 `ucode/luci.natmap` 覆盖为上游 `1b023f9` 版本（与仓库一致，去掉 feed 新版的 `get_log`）；部署源操作见其 `README.md`。
 
 ## 上游与许可
 
