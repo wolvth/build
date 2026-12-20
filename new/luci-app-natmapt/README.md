@@ -1,6 +1,6 @@
 # natmapt（定制包组）
 
-上游 [muink/openwrt-natmapt](https://github.com/muink/openwrt-natmapt) `ea551ff`（2026-12-09，含 `define_nic` `|head -1` 修复；在 `7ee3bcb` 之后）
+上游 [muink/openwrt-natmapt](https://github.com/muink/openwrt-natmapt) `ea551ff`（2026-12-09，含 `define_nic` 的 `head -1` 修复；在 `7ee3bcb` 之后）
 + [muink/luci-app-natmapt](https://github.com/muink/luci-app-natmapt) `1b023f9`（2026-11-05）
 的定制版，放在 `wolvth/build` 仓库 `new/luci-app-natmapt/`，供 OpenWrt 直接编译安装。
 设备端实际部署以 `/root/other/natmap` 部署源为准（操作文档见该目录 `README.md`），两边定制文件需同步。
