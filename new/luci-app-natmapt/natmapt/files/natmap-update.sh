@@ -11,10 +11,14 @@ shift 6
 INITD='/etc/init.d/natmap'
 STATUS_PATH='/var/run/natmap'
 
-# Write an operational line through the logger shim (callback PATH carries
-# /usr/lib/natmap/bin first), falling back to the dedicated log file.
+# Write an operational line through the logger shim. Prefer the absolute shim
+# path so manual runs (no shim in PATH) still land in the dedicated log.
 ulog() {
-	logger -t NATMAP "$*" 2>/dev/null || true
+	if [ -x /usr/lib/natmap/bin/logger ]; then
+		/usr/lib/natmap/bin/logger -t NATMAP "$*" 2>/dev/null || true
+	else
+		printf '[%s] [NATMAP] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> /var/log/natmap.log 2>/dev/null || true
+	fi
 }
 
 # Per-section runtime state (tmpfs, dotfiles so status *.json loops ignore them):
@@ -199,8 +203,8 @@ fi
 # new local port on every restart, which can change the public port again and
 # otherwise re-trigger this block forever.
 if [ -n "$RWFW" ]; then
-	_cur="$($INITD info 2>/dev/null | jsonfilter -qe "@['$(basename $INITD)'].instances['$SECTIONID'].data.firewall[0].dest_port")"
-	if [ "$_cur" != "$port" ]; then
+	_cur="$($INITD info 2>/dev/null | jsonfilter -qe "@['$(basename $INITD)'].instances['$SECTIONID'].data.firewall[0].dest_port" 2>/dev/null)"
+	if [ -n "$_cur" ] && [ "$_cur" != "$port" ]; then
 		_now="$(date +%s)"
 		_rf="$STATUS_PATH/.rwfw.$SECTIONID"
 		_last=0; _cnt=0

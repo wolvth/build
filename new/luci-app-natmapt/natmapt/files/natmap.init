@@ -43,7 +43,10 @@ natmap_err() {
         local _msg
         _msg="$(basename "${initscript:-$0}"): $*"
         >&2 printf '%s\n' "$_msg"
-        natmap_log "$_msg"
+        # Callers chain `natmap_err ... && let error++`. A failed log write
+        # (tmpfs full, read-only /var/log) must not swallow the counter.
+        natmap_log "$_msg" || :
+        return 0
 }
 
 config_load "$NAME"
@@ -889,6 +892,12 @@ fw_refresh() {
         # firewall. Compare the firewall config hash saved by start_service()
         # so only a real /etc/config/firewall edit triggers a resubmit (this
         # also guarantees a stop event can never resurrect a stopped service).
+        # procd keeps triggers after `stop`, so a later firewall edit would
+        # re-submit definitions and start the instances again. Only resubmit
+        # when at least one natmap instance is actually running.
+        /etc/init.d/natmap info 2>/dev/null | \
+                jsonfilter -qe '@["natmap"].instances.*.running' 2>/dev/null | \
+                grep -qx true || return 0
         local _cur _old
         _cur="$(md5sum /etc/config/firewall 2>/dev/null | cut -d' ' -f1)"
         _old="$(cat "$STATUS_PATH/.fw_hash" 2>/dev/null)"

@@ -31,7 +31,7 @@ new/luci-app-natmapt/
 3. 单实例重启波及同接口所有实例（上游都绑 `br-lan`）→ 删 `br-lan`，只绑 `bind_ifname`。
 4. 开机 WAN 拨号慢，实例先崩 → 等接口就绪 + 一次性 booted 标记 + 空指纹自愈。
 5. procd 5 次/小时就放弃重启 → `respawn 3600 5 0`，永不放弃。
-6. 网络异常/通知：多 WAN 部分断线指纹修复、firewall 配置触发 `fw_refresh`、通知/DDNS/custom 按映射去重、后台重试代际守卫、RWFW 自重启后置 + 收敛保护、校验错误入专用日志、30 分钟心跳。
+6. 网络异常/通知：多 WAN 部分断线指纹修复、firewall 配置触发 `fw_refresh`（配置哈希 + 运行态守卫）、通知/DDNS/custom 按映射去重、后台重试代际守卫、RWFW 自重启后置 + 收敛保护、校验错误入专用日志（写失败不影响校验计数）、30 分钟心跳。
 
 保留单实例刷新等手动语义，但改用显式命令（`resync`/`restart_all`/`restart_instance`/`fw_refresh`），不再依赖 `reload` 的空串/无参魔法分派。
 
@@ -51,8 +51,8 @@ Telegram 加固通知脚本随核心包安装（上游拆成独立包，这里�
 
 | 文件（相对本目录） | 改动 |
 | --- | --- |
-| `natmapt/files/natmap.init` | 独立日志 + FIFO/`awk` 时间戳 + `logger` shim、`natmap_err` 校验错误入专用日志、开机等 WAN（booted 标记 + 空指纹自愈）、`wan_refresh` 逐设备指纹（多 WAN 部分断线修复）、触发器（`config.change` / `firewall`→`fw_refresh` 哈希守卫 / `interface.*`）、显式命令 `resync`/`restart_all`/`restart_instance`/`fw_refresh`、`respawn 3600 5 0`、状态文件按 `comm` 回收、`log_guard` 2MB/1000 行轮转 + 30 分钟心跳、DNAT 跳过无 zone 设备、可选脚本降级 |
-| `natmapt/files/natmap-update.sh` | 状态文件原子写 + 同 sid 死 PID 回收、REFRESH/通知/DDNS/custom 先于 RWFW 自重启（后台化）、按映射 key 去重（`.notified/.ddns/.custom`）、后台重试代际守卫（`.gen`）、Telegram 4xx rc=2 停止外层重试、RWFW 60s 内最多 2 次收敛保护、notify 模板 sed 转义 + `<ip4p>` |
+| `natmapt/files/natmap.init` | 独立日志 + FIFO/`awk` 时间戳 + `logger` shim、`natmap_err` 校验错误入专用日志且恒返回 0、开机等 WAN（booted 标记 + 空指纹自愈）、`wan_refresh` 逐设备指纹（多 WAN 部分断线修复）、触发器（`config.change` / `firewall`→`fw_refresh` 哈希 + 运行态守卫 / `interface.*`）、显式命令 `resync`/`restart_all`/`restart_instance`/`fw_refresh`、`respawn 3600 5 0`、状态文件按 `comm` 回收、`log_guard` 2MB/1000 行轮转 + 30 分钟心跳、DNAT 跳过无 zone 设备、可选脚本降级 |
+| `natmapt/files/natmap-update.sh` | 状态文件原子写 + 同 sid 死 PID 回收、REFRESH/通知/DDNS/custom 先于 RWFW 自重启（后台化）、按映射 key 去重（`.notified/.ddns/.custom`）、后台重试代际守卫（`.gen`）、Telegram 4xx rc=2 停止外层重试、RWFW 60s 内最多 2 次收敛保护 + `_cur` 空值守卫、`ulog` 显式优先 shim 绝对路径、notify 模板 sed 转义 + `<ip4p>` |
 | `natmapt/files/lib/natmap/bin/logger` | 回调输出写 `/var/log/natmap.log` 而非 syslog（新增） |
 | `natmapt/files/notify/Telegram` | HTTP 状态码校验、4xx rc=2 不重试、HTML 转义、jq 构造 payload、429 `retry_after` 退避、按 `bind_ifname` 标注运营商（可用 `notify_tokens` 的 `IFNAME_LABEL_*` 覆盖） |
 | `natmapt/files/client/qBittorrent` | curl 静默 + 超时/重试、Cookie 兼容 `SID`/`QBT_SID_<port>`、改端口 `-o /dev/null`、logout 由 `-I` 改 `-X POST`、空 cookie 返回 1 |
