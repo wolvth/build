@@ -893,12 +893,14 @@ fw_refresh() {
         # so only a real /etc/config/firewall edit triggers a resubmit (this
         # also guarantees a stop event can never resurrect a stopped service).
         # procd keeps triggers after `stop`, so a later firewall edit would
-        # re-submit definitions and start the instances again. Only resubmit
-        # when at least one natmap instance is actually running.
-        /etc/init.d/natmap info 2>/dev/null | \
-                jsonfilter -qe '@["natmap"].instances.*.running' 2>/dev/null | \
-                grep -qx true || return 0
-        local _cur _old
+        # re-submit definitions and start the instances again. Skip only when
+        # procd has no natmap instance at all (service stopped); a crashed
+        # instance awaiting respawn still has an entry (running=false) and
+        # must be re-submitted so it picks up the new zone mapping.
+        local _running _cur _old
+        _running="$(/etc/init.d/natmap info 2>/dev/null | \
+                jsonfilter -qe '@["natmap"].instances.*.running' 2>/dev/null)"
+        [ -n "$_running" ] || return 0
         _cur="$(md5sum /etc/config/firewall 2>/dev/null | cut -d' ' -f1)"
         _old="$(cat "$STATUS_PATH/.fw_hash" 2>/dev/null)"
         [ -n "$_cur" ] && [ "$_cur" = "$_old" ] && return 0
