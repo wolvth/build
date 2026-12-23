@@ -340,7 +340,7 @@ return baseclass.extend({
                     originalLogContent = '';
                 }
             }).catch(function (error) {
-                ui.addTimeLimitedNotification(_('Error'), _('Failed to clear log file: %s').format(error), 8000, 'error');
+                ui.addTimeLimitedNotification(_('Error'), _('Failed to clear log file: %s').format(error), 5000, 'error');
             });
         }
 

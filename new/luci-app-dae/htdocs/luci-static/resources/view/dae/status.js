@@ -100,7 +100,7 @@ function setBusy(text) {
 		setRunState(_lastRunning);
 		ui.addTimeLimitedNotification(null,
 			E("p", _("The request timed out — reload the page to check the service state.")),
-			8000, "warning");
+			5000, "warning");
 	}, BUSY_TIMEOUT_MS));
 }
 
@@ -247,7 +247,7 @@ RPC.on("setInitAction", function(reply) {
 			if (st === null) {
 				setRunState(_lastRunning);
 				ui.addTimeLimitedNotification(null,
-					E("p", _("Could not confirm the dae state — reload the page to check.")), 8000, "warning");
+					E("p", _("Could not confirm the dae state — reload the page to check.")), 5000, "warning");
 				return;
 			}
 			if (ok) {
@@ -257,7 +257,7 @@ RPC.on("setInitAction", function(reply) {
 				} else {
 					// RPC 本身报错/超时：进程可能还是旧实例，保留"未生效"角标并明确提示
 					ui.addTimeLimitedNotification(null,
-						E("p", _('Request not confirmed — configuration may not be applied yet.')), 8000, "warning");
+						E("p", _('Request not confirmed — configuration may not be applied yet.')), 5000, "warning");
 				}
 				return;
 			}
@@ -559,12 +559,12 @@ var statusWidget = baseclass.extend({
 						} else {
 							sel.value = currentChannel;
 							ui.addTimeLimitedNotification(null,
-								E("p", "\u2717 " + _("Failed to change update channel")), 8000, "error");
+								E("p", "\u2717 " + _("Failed to change update channel")), 5000, "error");
 						}
 					}).catch(function() {
 						sel.value = currentChannel;
 						ui.addTimeLimitedNotification(null,
-							E("p", "\u2717 " + _("Failed to change update channel")), 8000, "error");
+							E("p", "\u2717 " + _("Failed to change update channel")), 5000, "error");
 					}).finally(function() {
 						sel.disabled = false;
 					});
@@ -644,7 +644,7 @@ var statusWidget = baseclass.extend({
 					syncFailBadge(!!st.dae_update_failed, !!st.geo_update_failed);
 					if (st[failedField]) {
 						ui.addTimeLimitedNotification(null,
-							E("p", "\u2717 " + _("Update failed. Check /var/log/dae/dae.log")), 8000, "error");
+							E("p", "\u2717 " + _("Update failed. Check /var/log/dae/dae.log")), 5000, "error");
 						return;
 					}
 					if (lockField === "dae_updating") {
@@ -679,7 +679,7 @@ var statusWidget = baseclass.extend({
 							syncFailBadge(!!st.dae_update_failed, !!st.geo_update_failed);
 							stopPolling(true);
 							ui.addTimeLimitedNotification(null,
-								E("p", "\u26a0 " + _("The last update was interrupted. Click the button again to retry.")), 8000, "warning");
+								E("p", "\u26a0 " + _("The last update was interrupted. Click the button again to retry.")), 5000, "warning");
 							return;
 						}
 
@@ -698,7 +698,7 @@ var statusWidget = baseclass.extend({
 							btn.disabled = false;
 							showElapsed(true);
 							ui.addTimeLimitedNotification(null,
-								E("p", "\u26a0 " + _("The update is still running in the background \u2014 check /var/log/dae/dae.log if it does not finish.")), 8000, "warning");
+								E("p", "\u26a0 " + _("The update is still running in the background \u2014 check /var/log/dae/dae.log if it does not finish.")), 5000, "warning");
 							slowTimer = setInterval(function() { check(true); }, POLL_SLOW_MS);
 							trackTimer(slowTimer);
 						}
@@ -744,7 +744,7 @@ var statusWidget = baseclass.extend({
 							if (!ok) {
 								// 已有更新在跑（界面超时后又点了一次）：接上轮询继续看，
 								// 而不是只弹一句"正在进行中"就完事
-								ui.addTimeLimitedNotification(null, E("p", _("Update is already in progress.")), 8000, "warning");
+								ui.addTimeLimitedNotification(null, E("p", _("Update is already in progress.")), 5000, "warning");
 								startPolling(statusEl, btn, lockField,
 									action === "update" ? _("dae updated") : _("Geo databases updated"));
 								return;
@@ -755,7 +755,7 @@ var statusWidget = baseclass.extend({
 							// rpc 本身失败时按钮不能一直灰着
 							btn.disabled = false;
 							ui.addTimeLimitedNotification(null,
-								E("p", "\u2717 " + _("Failed to start the update. Check the connection and retry.")), 8000, "error");
+								E("p", "\u2717 " + _("Failed to start the update. Check the connection and retry.")), 5000, "error");
 						});
 					},
 				}, [label]);
@@ -844,7 +844,7 @@ var statusWidget = baseclass.extend({
 						var ok = (res && typeof res === "object") ? res.result : res;
 						if (ok === false) {
 							autoChk.checked = !want;
-							ui.addTimeLimitedNotification(null, E("p", "\u2717 " + _("Failed to change autostart.")), 8000, "error");
+							ui.addTimeLimitedNotification(null, E("p", "\u2717 " + _("Failed to change autostart.")), 5000, "error");
 						}
 						else {
 							ui.addTimeLimitedNotification(null,
@@ -852,7 +852,7 @@ var statusWidget = baseclass.extend({
 						}
 					}).catch(function() {
 						autoChk.checked = !want;
-						ui.addTimeLimitedNotification(null, E("p", "\u2717 " + _("Failed to change autostart.")), 8000, "error");
+						ui.addTimeLimitedNotification(null, E("p", "\u2717 " + _("Failed to change autostart.")), 5000, "error");
 					}).finally(function() {
 						autoChk.disabled = false;
 					});
@@ -880,10 +880,10 @@ var statusWidget = baseclass.extend({
 							setConfigDirty(false);   // 已下发重载，去掉角标
 						ui.addTimeLimitedNotification(null,
 							E("p", ok === false ? "\u2717 " + _("Hot reload failed.") : "\u2713 " + _("Config hot-reloaded.")),
-							ok === false ? 8000 : 3000,
+							ok === false ? 5000 : 3000,
 							ok === false ? "error" : "info");
 					}).catch(function() {
-						ui.addTimeLimitedNotification(null, E("p", "\u2717 " + _("Hot reload failed.")), 8000, "error");
+						ui.addTimeLimitedNotification(null, E("p", "\u2717 " + _("Hot reload failed.")), 5000, "error");
 					}).finally(function() {
 						setBusy("");
 					});
