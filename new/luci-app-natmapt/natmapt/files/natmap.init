@@ -853,7 +853,7 @@ start_service() {
                                         cat '$LOG_FILE.tmp' > '$LOG_FILE' 2>/dev/null
                                         rm -f '$LOG_FILE.tmp'
                                 fi
-                                if [ \"\$hb\" -ge 30 ]; then
+                                if [ \"\$hb\" -ge 1440 ]; then
                                         hb=0
                                         n=\$(pgrep -f '^/usr/bin/natmap' 2>/dev/null | wc -l)
                                         printf '[%s] [natmap] heartbeat: %s natmap instances running\n' \"\$(date '+%Y-%m-%d %H:%M:%S')\" \"\$n\" >> '$LOG_FILE' 2>/dev/null
