@@ -331,7 +331,7 @@ return baseclass.extend({
         // 点了就清，不弹确认：清日志是排查时的高频动作，成功/失败都有 toast
         function clearLog() {
             return fs.write(LOG, '').then(function () {
-                ui.addTimeLimitedNotification(_('Success'), _('Log file has been cleared.'), 5000, 'success');
+                ui.addTimeLimitedNotification(_('Success'), _('Log file has been cleared.'), 3000, 'success');
                 var logContainer = document.getElementById('log_textarea');
                 var preElem = logContainer.querySelector('pre');
                 if (preElem) {

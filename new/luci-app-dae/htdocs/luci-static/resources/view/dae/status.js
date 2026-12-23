@@ -279,7 +279,7 @@ RPC.on("setInitAction", function(reply) {
 				statsPoller.start(statsPoller.el);
 			ui.addTimeLimitedNotification(null,
 				E("p", _("%s is still shutting down — the status will update automatically.").format(NAME)),
-				5000, "info");
+				3000, "info");
 		});
 		return;
 	}
@@ -555,7 +555,7 @@ var statusWidget = baseclass.extend({
 						if (ok) {
 							currentChannel = newChannel;
 							ui.addTimeLimitedNotification(null,
-								E("p", "\u2713 " + _("Update channel changed to: %s").format(newChannel)), 5000, "info");
+								E("p", "\u2713 " + _("Update channel changed to: %s").format(newChannel)), 3000, "info");
 						} else {
 							sel.value = currentChannel;
 							ui.addTimeLimitedNotification(null,
@@ -655,11 +655,11 @@ var statusWidget = baseclass.extend({
 								statsPoller.start(statsPoller.el);
 						}
 						ui.addTimeLimitedNotification(null,
-							E("p", "\u2713 " + doneMsg + " \u2014 " + _("Reload the page to apply.")), 5000, "info");
+							E("p", "\u2713 " + doneMsg + " \u2014 " + _("Reload the page to apply.")), 3000, "info");
 					} else {
 						var ts = Math.min(st.geoip_mtime || 0, st.geosite_mtime || 0);
 						if (ts && geoDateEl) geoDateEl.textContent = _("Updated: %s").format(fmtDate(ts));
-						ui.addTimeLimitedNotification(null, E("p", "\u2713 " + doneMsg), 5000, "info");
+						ui.addTimeLimitedNotification(null, E("p", "\u2713 " + doneMsg), 3000, "info");
 					}
 				}
 
@@ -848,7 +848,7 @@ var statusWidget = baseclass.extend({
 						}
 						else {
 							ui.addTimeLimitedNotification(null,
-								E("p", "\u2713 " + (want ? _("Autostart enabled.") : _("Autostart disabled."))), 5000, "info");
+								E("p", "\u2713 " + (want ? _("Autostart enabled.") : _("Autostart disabled."))), 3000, "info");
 						}
 					}).catch(function() {
 						autoChk.checked = !want;
@@ -880,7 +880,7 @@ var statusWidget = baseclass.extend({
 							setConfigDirty(false);   // 已下发重载，去掉角标
 						ui.addTimeLimitedNotification(null,
 							E("p", ok === false ? "\u2717 " + _("Hot reload failed.") : "\u2713 " + _("Config hot-reloaded.")),
-							ok === false ? 8000 : 5000,
+							ok === false ? 8000 : 3000,
 							ok === false ? "error" : "info");
 					}).catch(function() {
 						ui.addTimeLimitedNotification(null, E("p", "\u2717 " + _("Hot reload failed.")), 8000, "error");

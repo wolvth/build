@@ -391,7 +391,7 @@ return view.extend({
 			if (self._stat && self._stat.markSaved)
 				self._stat.markSaved();   // 状态行打"config saved, not applied"
 			ui.addTimeLimitedNotification(_('Configuration saved'),
-				E('p', {}, _('Use the hot reload button for most changes; some options (e.g. global / tproxy) only take effect after Restart.')), 5000, 'info');
+				E('p', {}, _('Use the hot reload button for most changes; some options (e.g. global / tproxy) only take effect after Restart.')), 3000, 'info');
 			return true;
 		}).catch(function(err) {
 			ui.addTimeLimitedNotification(_('Save failed'), E('p', [String(err)]), 8000, 'error');
@@ -434,7 +434,7 @@ return view.extend({
 					if (settled) return;
 					finish();
 					if (res && res.valid) {
-						ui.addTimeLimitedNotification(null, E('p', '\u2713 ' + _('Config is valid')), 5000, 'info');
+						ui.addTimeLimitedNotification(null, E('p', '\u2713 ' + _('Config is valid')), 3000, 'info');
 					} else {
 						ui.addTimeLimitedNotification(_('Validation failed'),
 							E('p', {}, [res && res.message || _('Validation failed')]), 8000, 'error');
