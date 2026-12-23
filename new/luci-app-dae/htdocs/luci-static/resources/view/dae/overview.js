@@ -1,4 +1,3 @@
-fix/luci-app-dae-review-20261224
 'use strict';
 
 'require view';
