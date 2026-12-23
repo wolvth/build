@@ -35,6 +35,12 @@ var validateConfig = rpc.declare({
 	params: ["content"],
 });
 
+var getInitStatus = rpc.declare({
+	object: "luci." + NAME,
+	method: "getInitStatus",
+	params: ["name"],
+});
+
 // 当前 CodeMirror 实例
 var _cmEditor = null;
 
@@ -319,9 +325,21 @@ return view.extend({
 		return Promise.all([
 			stat.render(),
 			m.render(),
+			getInitStatus(NAME),
 		]).then(function(nodes) {
+			var st = (nodes[2] && nodes[2][NAME]) || {};
+			var titleChildren = [_('dae')];
+			if (st.api_enabled) {
+				titleChildren.push(E('a', {
+					'class': 'cbi-button',
+					'href': 'http://' + window.location.hostname + ':9527/ui/',
+					'target': '_blank',
+					'rel': 'noopener noreferrer',
+					'style': 'margin-left:10px;vertical-align:middle;background:#2e7d32;border-color:#2e7d32;color:#fff'
+				}, _('Doona Panel')));
+			}
 			var header = E('div', { 'class': 'cbi-map' }, [
-				E('h2', { 'style': 'margin-bottom:4px' }, _('dae')),
+				E('h2', { 'style': 'margin-bottom:4px' }, titleChildren),
 				E('div', { 'class': 'cbi-map-descr', 'style': 'margin-bottom:0' },
 					_('eBPF-based Linux high-performance transparent proxy solution.')),
 			]);
