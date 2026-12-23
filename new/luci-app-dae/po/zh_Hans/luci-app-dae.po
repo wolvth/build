@@ -259,3 +259,6 @@ msgstr "更新仍在后台进行 —— 如果长时间不结束，请查看 /va
 
 msgid "%s is still shutting down — the status will update automatically."
 msgstr "%s 仍在停止中 —— 状态会自动更新，无需刷新页面。"
+
+msgid "Open Doona Panel"
+msgstr "打开 doona 面板"
