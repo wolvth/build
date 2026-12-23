@@ -167,16 +167,42 @@ var CodeMirrorTextValue = form.TextValue.extend({
 				formatBtn.addEventListener('click', function() {
 					editor.operation(function() {
 						var cursor = editor.getCursor();
-						var lines = editor.getValue().split('\n');
-						var formatted = lines.map(function(line) {
-							if (line.trim().startsWith('#') || line.trim().startsWith('//')) return line;
-							line = line.replace(/\s*->\s*/g, ' -> ');
-							line = line.replace(/\s*&&\s*/g, ' && ');
-							return line.trimEnd();
-						});
-						editor.setValue(formatted.join('\n'));
-						for (var i = 0; i < editor.lineCount(); i++) editor.indentLine(i, "smart");
-						editor.setCursor(cursor);
+						// 逐行只改有变化的行（不做 setValue 整文替换），避免清掉现有折叠并触发 unfold 覆写折叠记忆
+						for (var i = 0; i < editor.lineCount(); i++) {
+							var line = editor.getLine(i);
+							if (!line.trim()) continue;
+							// 用词法 token 标出字符串与注释区间，区间内的 -> / && 属于字面内容不改
+							var tokens = editor.getLineTokens(i);
+							function isSafePos(pos) {
+								for (var t = 0; t < tokens.length; t++) {
+									var tk = tokens[t];
+									if (pos >= tk.start && pos < tk.end) {
+										var type = tk.type || '';
+										return type.indexOf('string') < 0 && type.indexOf('comment') < 0;
+									}
+								}
+								return true;   // 空白不属于 token，可安全整理空格
+							}
+							var matches = [], m, re = /\s*(->|&&)\s*/g;
+							while ((m = re.exec(line)) !== null) {
+								var safe = true;
+								for (var p = m.index; p < m.index + m[0].length; p++) {
+									if (!isSafePos(p)) { safe = false; break; }
+								}
+								if (safe) matches.push([m.index, m.index + m[0].length, m[1]]);
+							}
+							// 从右往左替换，前面匹配的位置不受后面替换影响
+							var formatted = line;
+							for (var k = matches.length - 1; k >= 0; k--) {
+								formatted = formatted.slice(0, matches[k][0]) + ' ' + matches[k][2] + ' ' + formatted.slice(matches[k][1]);
+							}
+							formatted = formatted.trimEnd();
+							if (formatted !== line)
+								editor.replaceRange(formatted, CodeMirror.Pos(i, 0), CodeMirror.Pos(i, line.length));
+						}
+						for (var j = 0; j < editor.lineCount(); j++) editor.indentLine(j, "smart");
+						editor.setCursor(editor.clipPos(cursor));
+						_persistFolds();   // 显式同步一次当前真实折叠，不依赖 unfold 副作用
 					});
 				});
 
