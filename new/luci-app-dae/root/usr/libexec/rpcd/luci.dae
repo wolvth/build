@@ -238,6 +238,18 @@ get_init_status() {
     fi
     json_add_string 'version' "$version"
     json_add_string 'update_channel' "$channel"
+    # api 面板是否配置（config.dae 的 api 段同时有 enabled: true 与 ui:）
+    local api_enabled=0
+    if [ -r "$CONF" ] && awk '
+        /^[[:space:]]*api[[:space:]]*\{/ { in_api=1; next }
+        in_api && /^[[:space:]]*\}/ { in_api=0 }
+        in_api && /^[[:space:]]*enabled[[:space:]]*:[[:space:]]*true([[:space:]]*#.*)?$/ { en=1 }
+        in_api && /^[[:space:]]*ui[[:space:]]*:/ { ui=1 }
+        END { exit !(en && ui) }
+    ' "$CONF"; then
+        api_enabled=1
+    fi
+    json_add_boolean 'api_enabled' "$api_enabled"
 
     # 锁在 + 进程活着 = 真在更新；锁在但进程没了 = 上次被中断（stale）。
     # stale 时报 updating=false，界面才会停轮询、恢复按钮；锁留着给下次 update 接管。

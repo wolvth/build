@@ -320,15 +320,7 @@ return view.extend({
 			stat.render(),
 			m.render(),
 		]).then(function(nodes) {
-			var doonaBtn = E('a', {
-				'class': 'cbi-button cbi-button-action',
-				'href': 'http://' + window.location.hostname + ':9527/ui/',
-				'target': '_blank',
-				'rel': 'noopener noreferrer',
-				'style': 'float:right;margin-top:4px'
-			}, _('Open Doona Panel'));
 			var header = E('div', { 'class': 'cbi-map' }, [
-				doonaBtn,
 				E('h2', { 'style': 'margin-bottom:4px' }, _('dae')),
 				E('div', { 'class': 'cbi-map-descr', 'style': 'margin-bottom:0' },
 					_('eBPF-based Linux high-performance transparent proxy solution.')),

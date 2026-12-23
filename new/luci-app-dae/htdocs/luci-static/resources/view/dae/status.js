@@ -554,9 +554,19 @@ var statusWidget = baseclass.extend({
 				}, opt.label);
 			}));
 
+			var channelFieldChildren = [channelSelect];
+			if (s.api_enabled) {
+				channelFieldChildren.push(E("a", {
+					"class": "cbi-button cbi-button-action",
+					"href": "http://" + window.location.hostname + ":9527/ui/",
+					"target": "_blank",
+					"rel": "noopener noreferrer",
+					"style": "margin-left:8px"
+				}, _("Doona Panel")));
+			}
 			var channelDiv = E("div", { class: "cbi-value" }, [
 				E("label", { class: "cbi-value-title" }, _("Update Channel")),
-				E("div", { class: "cbi-value-field" }, [channelSelect]),
+				E("div", { class: "cbi-value-field" }, channelFieldChildren),
 			]);
 
 			// 先声明：startPolling 的闭包要引用它
