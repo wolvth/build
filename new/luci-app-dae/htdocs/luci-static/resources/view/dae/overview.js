@@ -1,3 +1,4 @@
+fix/luci-app-dae-review-20261224
 'use strict';
 
 'require view';
@@ -422,8 +423,9 @@ return view.extend({
 		}, [_('Validate')]);
 
 		// 保存反馈：按钮变 Saving…，成功后旁边显示“✓ Saved at hh:mm:ss”
+		// float:none 抵消主题 .cbi-page-actions > :not(.cbi-button-save) 的 float:left，放在 Save 左侧内联显示
 		var saveHint = E('span', {
-			'style': 'margin-left:10px;font-size:.85em;color:#2e7d32;display:none'
+			'style': 'float:none;margin:0 10px 0 0;font-size:.85em;color:#2e7d32;vertical-align:middle;display:none'
 		}, '');
 		var hintTimer = null;
 
@@ -461,7 +463,7 @@ return view.extend({
 
 					saveHint.textContent = '\u2713 ' + _('Saved at %s')
 						.format(new Date().toTimeString().slice(0, 8));
-					saveHint.style.display = '';
+					saveHint.style.display = 'inline-block';
 					hintTimer = setTimeout(function() {
 						saveHint.style.display = 'none';
 					}, 8000);
@@ -473,6 +475,6 @@ return view.extend({
 			},
 		}, [_('Save')]);
 
-		return E('div', { 'class': 'cbi-page-actions' }, [validateBtn, ' ', saveBtn, saveHint]);
+		return E('div', { 'class': 'cbi-page-actions' }, [validateBtn, saveHint, saveBtn]);
 	},
 });
