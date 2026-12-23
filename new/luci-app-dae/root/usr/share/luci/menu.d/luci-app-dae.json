@@ -1,10 +1,15 @@
 {
-        "admin/services/dae": {
-                "title": "dae",
-                "order": 99,
-                "action": {
-                        "type": "view",
-                        "path": "dae/overview"
-                }
+    "admin/services/dae": {
+        "title": "dae",
+        "order": 99,
+        "action": {
+            "type": "view",
+            "path": "dae/overview"
+        },
+        "depends": {
+            "acl": [
+                "luci-app-dae"
+            ]
         }
+    }
 }

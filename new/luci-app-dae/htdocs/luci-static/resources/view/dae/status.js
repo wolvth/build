@@ -132,7 +132,7 @@ var RPC = {
 		_setInitAction(name, action).then(function(result) {
 			self.emit("setInitAction", { result: result, action: action });
 		}).catch(function() {
-			self.emit("setInitAction", { timeout: true, action: action });
+			self.emit("setInitAction", { timeout: true, rpcError: true, action: action });
 		});
 	},
 };
@@ -184,17 +184,23 @@ function waitUntilStopped(callback) {
 // 里面的 return 1 被吞掉（条件假且无 else → 整体 0），所以永远返回成功。
 // ubus 返回时 validate 和 procd 拉起都已完成，查一次基本能定论，再补 1 秒复查。
 function confirmRunning(callback) {
-	L.resolveDefault(getInitStatus(NAME), {}).then(function(d) {
-		var st = d && d[NAME];
-		if (!st) { callback(true, null); return; }        // 状态拿不到，别误报失败
-		if (st.running) { callback(true, st); return; }
+	function once(cb) {
+		L.resolveDefault(getInitStatus(NAME), {}).then(function(d) {
+			var st = d && d[NAME];
+			cb(st || null);
+		}).catch(function() { cb(null); });
+	}
+	once(function(st) {
+		// 状态拿不到：返回 st=null 让上层恢复按钮、别误报成败
+		if (st === null) { callback(true, null); return; }
+		// 统一隔 1 秒再复查一次：给"秒崩"留暴露窗口（与上面注释一致）
 		trackTimer(setTimeout(function() {
-			L.resolveDefault(getInitStatus(NAME), {}).then(function(d2) {
-				var st2 = d2 && d2[NAME];
-				callback(!st2 || !!st2.running, st2 || null);
-			}).catch(function() { callback(true, null); });
+			once(function(st2) {
+				if (st2 === null) { callback(true, null); return; }
+				callback(!!st2.running, st2);
+			});
 		}, 1000));
-	}).catch(function() { callback(true, null); });
+	});
 }
 
 // ── 启动/重启失败：把原因留在屏幕上 ──────────────────────────
@@ -219,7 +225,7 @@ function showStartFailure(action) {
 					E('pre', {
 						style: 'max-height:40vh;overflow:auto;font-size:.85em;white-space:pre-wrap;' +
 						       'background:rgba(127,127,127,.12);padding:8px;border-radius:4px;margin:8px 0'
-					}, snippet)
+					}, [snippet])
 				])
 				: E('p', {}, _('No log output.')),
 			E('div', { class: 'right' }, [
@@ -246,7 +252,13 @@ RPC.on("setInitAction", function(reply) {
 			}
 			if (ok) {
 				applyRunning(true, st);   // 就地更新（含版本号），不整页 reload
-				setConfigDirty(false);    // 起来了就说明配置已生效，清掉"未应用"角标
+				if (!reply.rpcError) {
+					setConfigDirty(false);    // 正常确认在跑才清"未应用"角标
+				} else {
+					// RPC 本身报错/超时：进程可能还是旧实例，保留"未生效"角标并明确提示
+					ui.addTimeLimitedNotification(null,
+						E("p", _('Request not confirmed — configuration may not be applied yet.')), 8000, "warning");
+				}
 				return;
 			}
 			showStartFailure(action);   // honk 冲突 / uci 禁用 / validate 不过 / 秒崩
@@ -281,6 +293,7 @@ var statsPoller = {
 	timer: null,
 	el: null,
 	prev: null,
+	gen: 0,
 
 	start: function(el) {
 		this.stop();
@@ -291,7 +304,10 @@ var statsPoller = {
 		function tick() {
 			// 页面在后台标签页时不采样，省掉路由器的 fork
 			if (document.hidden) return;
+			var g = self.gen;
 			L.resolveDefault(getProcessStats(), {}).then(function(data) {
+				// 采样器已停或已重启后的旧响应直接丢弃，免得把已停服务改回 Running
+				if (g !== self.gen) return;
 				self.update(data);
 			});
 		}
@@ -301,6 +317,7 @@ var statsPoller = {
 	},
 
 	stop: function() {
+		this.gen++;
 		if (this.timer) { clearInterval(this.timer); this.timer = null; }
 	},
 
@@ -390,7 +407,7 @@ var statusWidget = baseclass.extend({
 				return E('div', { class: 'cbi-map' }, [
 					E('h2', {}, _('dae')),
 					E('div', { class: 'alert-message error' }, [
-						E('p', {}, _('Cannot reach the dae backend (luci.dae): %s').format(statusRes.error)),
+						E('p', {}, [_('Cannot reach the dae backend (luci.dae): %s').format(statusRes.error)]),
 						E('p', {}, _('Check that /usr/libexec/rpcd/luci.dae is executable (chmod 755), then run "/etc/init.d/rpcd reload".')),
 					]),
 				]);
@@ -495,7 +512,7 @@ var statusWidget = baseclass.extend({
 								"\u2717 " + _("Incompatible") + " (" + k.kernel_version + ") \u2014 " +
 								errors.length + " " + _("issue(s)")),
 							E("ul", { style: "margin:4px 0 0 16px;font-size:.85em;color:#e74c3c" },
-								errors.map(function(e) { return E("li", {}, e); })),
+								errors.map(function(e) { return E("li", {}, [e]); })),
 						]));
 					} else {
 						fieldChildren.push(E("span", { style: "color:green" },
@@ -506,7 +523,7 @@ var statusWidget = baseclass.extend({
 							E("summary", { style: "cursor:pointer;color:#e67e22" },
 								"\u26a0 " + _("Warnings") + " (" + warnings.length + ")"),
 							E("ul", { style: "margin:4px 0 0 16px;font-size:.85em;color:#e67e22" },
-								warnings.map(function(w) { return E("li", {}, w); })),
+								warnings.map(function(w) { return E("li", {}, [w]); })),
 						]));
 					}
 				}
@@ -536,13 +553,16 @@ var statusWidget = baseclass.extend({
 					_setInitAction(NAME, "set_channel:" + newChannel).then(function(res) {
 						var ok = (res && typeof res === 'object') ? res.result : res;
 						if (ok) {
+							currentChannel = newChannel;
 							ui.addTimeLimitedNotification(null,
 								E("p", "\u2713 " + _("Update channel changed to: %s").format(newChannel)), 5000, "info");
 						} else {
+							sel.value = currentChannel;
 							ui.addTimeLimitedNotification(null,
 								E("p", "\u2717 " + _("Failed to change update channel")), 8000, "error");
 						}
 					}).catch(function() {
+						sel.value = currentChannel;
 						ui.addTimeLimitedNotification(null,
 							E("p", "\u2717 " + _("Failed to change update channel")), 8000, "error");
 					}).finally(function() {
@@ -590,6 +610,8 @@ var statusWidget = baseclass.extend({
 				var attempt = 0;
 				var fastTimer = null;
 				var slowTimer = null;
+				var stopped = false;
+				var inFlight = false;
 				var staleField = lockField === "dae_updating" ? "dae_update_stale" : "geo_update_stale";
 
 				function showElapsed(slow) {
@@ -600,13 +622,16 @@ var statusWidget = baseclass.extend({
 				}
 
 				function stopPolling(clearStart) {
+					stopped = true;
 					clearInterval(fastTimer);
 					clearInterval(slowTimer);
 					fastTimer = slowTimer = null;
+					// 已被新轮询接管时只停自己的定时器，不动新轮询的按钮、文案和计时起点
+					if (_updatePoller[lockField] !== stopPolling) return;
 					if (clearStart) delete _updateStartedAt[lockField];
 					btn.disabled = false;
 					statusEl.textContent = "";
-					if (_updatePoller[lockField] === stopPolling) _updatePoller[lockField] = null;
+					_updatePoller[lockField] = null;
 				}
 
 				// 更新结束：统一收尾。除通知外还要就地刷新版本号/运行状态/采样器 ——
@@ -615,14 +640,13 @@ var statusWidget = baseclass.extend({
 				function finish(st) {
 					stopPolling(true);
 					var failedField = lockField === "dae_updating" ? "dae_update_failed" : "geo_update_failed";
+					// 按后端两个独立失败字段同步角标：另一类仍失败时保留，本次新失败也补上
+					syncFailBadge(!!st.dae_update_failed, !!st.geo_update_failed);
 					if (st[failedField]) {
 						ui.addTimeLimitedNotification(null,
 							E("p", "\u2717 " + _("Update failed. Check /var/log/dae/dae.log")), 8000, "error");
 						return;
 					}
-					// 重试成功后后端已清 .failed，同步移除静态生成的失败标记，避免与成功通知矛盾
-					var _failEl = document.getElementById("dae-last-update-failed");
-					if (_failEl) _failEl.remove();
 					if (lockField === "dae_updating") {
 						updateVersionLine(st.version);
 						if (typeof st.running !== "undefined") {
@@ -640,15 +664,19 @@ var statusWidget = baseclass.extend({
 				}
 
 				function check(slow) {
-					// 页面在后台标签页时不轮询，省掉路由器的 fork
-					if (document.hidden) return;
+					// 页面在后台标签页时不轮询；上一轮未返回不叠发，避免并发响应重复进 finish
+					if (stopped || inFlight || document.hidden) return;
+					inFlight = true;
 
 					getInitStatus(NAME).then(function(d) {
+						inFlight = false;
+						if (stopped) return;
 						var st = (d && d[NAME]) || {};
 
 						// 后端判定"上次更新被中断"（锁在、进程没了）：既不算成功也不算失败，
 						// 锁留给下次点更新时由后端接管清理。
 						if (st[staleField]) {
+							syncFailBadge(!!st.dae_update_failed, !!st.geo_update_failed);
 							stopPolling(true);
 							ui.addTimeLimitedNotification(null,
 								E("p", "\u26a0 " + _("The last update was interrupted. Click the button again to retry.")), 8000, "warning");
@@ -675,6 +703,7 @@ var statusWidget = baseclass.extend({
 							trackTimer(slowTimer);
 						}
 					}).catch(function() {
+						inFlight = false;
 						// 轮询本身失败（rpcd 抖动/掉线）：不据此判定结果，
 						// 快慢两个阶段都继续等到拿到确定状态或页面关闭。
 					});
@@ -738,29 +767,29 @@ var statusWidget = baseclass.extend({
 				return E("span", {}, [btn, statusEl]);
 			}
 
-			// 上次更新失败的标记会一直留到下次点击更新，刷新页面也要能看到
-			var failEl = null;
-			if (s.dae_update_failed || s.geo_update_failed) {
-				var which = [];
-				if (s.dae_update_failed) which.push(_("dae"));
-				if (s.geo_update_failed) which.push(_("Geo"));
-				failEl = E("span", { id: "dae-last-update-failed", style: "color:#d33;font-size:.85em" },
-					"\u2717 " + _("Last update failed (%s) \u2014 see /var/log/dae/dae.log").format(which.join(" / ")));
-			}
-
-			// 和上排一致的 10px 间距，由 .dae-ctrl 的 flex gap 提供
+			// 更新按钮行：先建容器，再按后端两个失败布尔同步「上次更新失败」角标
 			var updCtrlChildren = [
 				updBtn(_("Update dae"), "update",     "dae_updating", s.dae_updating),
 				updBtn(_("Update Geo"), "update_geo", "geo_updating", s.geo_updating),
 				geoDateEl,
 			];
-			if (failEl) updCtrlChildren.push(failEl);
+			var updRow = E("div", { class: "dae-ctrl" }, updCtrlChildren);
+
+			function syncFailBadge(daeFailed, geoFailed) {
+				var old = document.getElementById("dae-last-update-failed");
+				if (old && old.parentNode) old.parentNode.removeChild(old);
+				if (!daeFailed && !geoFailed) return;
+				var which = [];
+				if (daeFailed) which.push(_("dae"));
+				if (geoFailed) which.push(_("Geo"));
+				updRow.appendChild(E("span", { id: "dae-last-update-failed", style: "color:#d33;font-size:.85em" },
+					["\u2717 " + _("Last update failed (%s) \u2014 see /var/log/dae/dae.log").format(which.join(" / "))]));
+			}
+			syncFailBadge(!!s.dae_update_failed, !!s.geo_update_failed);
 
 			var updDiv = E("div", { class: "cbi-value" }, [
 				E("label", { class: "cbi-value-title" }, _("Updates")),
-				E("div", { class: "cbi-value-field" }, [
-					E("div", { class: "dae-ctrl" }, updCtrlChildren),
-				]),
+				E("div", { class: "cbi-value-field" }, [updRow]),
 			]);
 
 			// 样式块放在两个返回分支都能覆盖到的位置
@@ -844,11 +873,11 @@ var statusWidget = baseclass.extend({
 			var btn_reload = E("button", {
 				class: "btn cbi-button cbi-button-action",
 				click: function() {
-					btn_reload.disabled = true;
+					setBusy(_("Hot reload"));
 					_setInitAction(NAME, "reload_config").then(function(res) {
 						var ok = (res && typeof res === "object") ? res.result : res;
 						if (ok !== false)
-							setConfigDirty(false);   // 已生效，去掉角标
+							setConfigDirty(false);   // 已下发重载，去掉角标
 						ui.addTimeLimitedNotification(null,
 							E("p", ok === false ? "\u2717 " + _("Hot reload failed.") : "\u2713 " + _("Config hot-reloaded.")),
 							ok === false ? 8000 : 5000,
@@ -856,7 +885,7 @@ var statusWidget = baseclass.extend({
 					}).catch(function() {
 						ui.addTimeLimitedNotification(null, E("p", "\u2717 " + _("Hot reload failed.")), 8000, "error");
 					}).finally(function() {
-						btn_reload.disabled = false;
+						setBusy("");
 					});
 				},
 			}, [_("Hot reload")]);

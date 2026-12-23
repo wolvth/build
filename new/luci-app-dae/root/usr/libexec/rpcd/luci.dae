@@ -111,20 +111,8 @@ _do_download() {
     esac
 }
 
-# 锁文件还在、但更新进程已经不在了 → 残留锁（rpcd 重启、进程被杀），可以接管。
-# $1 可指定 /proc 的替代目录，方便单独测试。
-update_proc_alive() {
-    local base="${1:-/proc}" d
-    for d in "$base"/[0-9]*; do
-        grep -qsF -e "$INSTALLER" -e "$ACTIONS_SCRIPT" -e "$THIRD_PARTY" \
-                  -e "daeuniverse/dae" -e "v2ray-rules-dat" "$d/cmdline" && return 0
-    done
-    return 1
-}
-
 # 锁在、但锁里记的进程没了 → 更新已中断（OOM / rpcd 重启 / 手动 kill）。
-# 只判断**不删锁**：删锁留给下一次 update 调用（单线程，不会并发）。
-# 所以误判的后果只是"多说一句已中断"，不会跑出两份更新。
+# 只读接口只判断**不删锁**：删锁由下一次 update 接管时做，且有 owner token 防误删新锁。
 # 10 秒内的新锁一律当还活着，避开"锁已 touch、PID 还没写进去"的瞬间。
 lock_stale() {
     local lock="$1" pidfile="$2" mt age pid
@@ -141,6 +129,55 @@ lock_stale() {
     [ -n "$pid" ] || return 0
     kill -0 "$pid" 2>/dev/null || return 0
     return 1
+}
+
+# 启动后台更新任务：$1 锁文件 $2 pid 文件 $3 失败标记 $4 模式（update / update_geo）
+# - noclobber 在父进程原子建锁（检查与建锁合一，并发只有一个建成）；
+# - 残留锁接管与只读接口共用同一个 lock_stale 判据，两把锁互不阻塞；
+# - 子 shell 收尾按 owner token 核对属主，先结束的任务不会删后启动任务的锁和失败标记。
+start_bg_update() {
+    local lock="$1" pidfile="$2" failfile="$3" mode="$4"
+    local owner_file="${lock}.owner" token channel rc
+
+    if ! ( set -C; : > "$lock" ) 2>/dev/null; then
+        lock_stale "$lock" "$pidfile" || { print_json_bool "result" '0'; return; }
+        rm -f "$lock" "$pidfile" "$owner_file"
+        if ! ( set -C; : > "$lock" ) 2>/dev/null; then
+            print_json_bool "result" '0'
+            return
+        fi
+    fi
+
+    rm -f "$failfile"
+    token="$$-$(date +%s)"
+    printf '%s\n' "$token" > "$owner_file"
+
+    # 子 shell 整体重定向到 /dev/null 与日志：自身 fd1/fd2 必须脱离 rpcd 管道，
+    # 否则父 shell 退出后 rpcd 仍等不到管道 EOF，前端 20s 超时误报「启动更新失败」。
+    (
+        set +e   # 子 shell 显式关掉 errexit，保证失败后能走到 rc=$? 与收尾清理
+        if [ "$mode" = "update" ]; then
+            channel="$(get_update_channel)"
+            _do_download "$channel"
+            rc=$?
+        else
+            sh "$INSTALLER" update-geoip >> "$LOG" 2>&1
+            rc=$?
+            if [ $rc -eq 0 ]; then
+                sh "$INSTALLER" update-geosite >> "$LOG" 2>&1
+                rc=$?
+            fi
+        fi
+        if [ "$(cat "$owner_file" 2>/dev/null)" = "$token" ]; then
+            [ $rc -eq 0 ] || touch "$failfile"
+            rm -f "$lock" "$pidfile" "$owner_file"
+        fi
+    ) </dev/null >>"$LOG" 2>&1 &
+    local pid=$!
+    echo "$pid" > "$pidfile"
+    # 子 shell 极快结束时父进程这里仍写了 pidfile，若属主标记已不在则把刚写的 pidfile 收掉
+    [ -f "$owner_file" ] || rm -f "$pidfile"
+    print_json_bool "result" '1'
 }
 
 # ── 进程资源监控 (后端仅提取原始数据) ───────────────────────────────────────────
@@ -339,42 +376,10 @@ set_init_action() {
             fi
             ;;
         update)
-            local channel
-            channel="$(get_update_channel)"
-            if [ -f "$DAE_LOCK" ]; then
-                update_proc_alive && { print_json_bool "result" '0'; return; }
-                # 进程已经没了，锁是残留的，接管继续
-                rm -f "$DAE_LOCK" "$DAE_PID"
-            fi
-            rm -f "$DAE_FAIL" "$DAE_PID"
-            ( touch "$DAE_LOCK"
-              _do_download "$channel"
-              rc=$?
-              rm -f "$DAE_LOCK" "$DAE_PID"
-              [ $rc -eq 0 ] || touch "$DAE_FAIL" ) &
-            # $! 是上面那个子 shell 的 PID，整个下载期间它都活着，
-            # 只读接口用 kill -0 就能判断更新是否还在跑
-            echo "$!" > "$DAE_PID"
-            print_json_bool "result" '1'
+            start_bg_update "$DAE_LOCK" "$DAE_PID" "$DAE_FAIL" "update"
             ;;
         update_geo)
-            if [ -f "$GEO_LOCK" ]; then
-                update_proc_alive && { print_json_bool "result" '0'; return; }
-                # 进程已经没了，锁是残留的，接管继续
-                rm -f "$GEO_LOCK" "$GEO_PID"
-            fi
-            rm -f "$GEO_FAIL" "$GEO_PID"
-            ( touch "$GEO_LOCK"
-              sh "$INSTALLER" update-geoip >> "$LOG" 2>&1
-              rc=$?
-              if [ $rc -eq 0 ]; then
-                  sh "$INSTALLER" update-geosite >> "$LOG" 2>&1
-                  rc=$?
-              fi
-              rm -f "$GEO_LOCK" "$GEO_PID"
-              [ $rc -eq 0 ] || touch "$GEO_FAIL" ) &
-            echo "$!" > "$GEO_PID"
-            print_json_bool "result" '1'
+            start_bg_update "$GEO_LOCK" "$GEO_PID" "$GEO_FAIL" "update_geo"
             ;;
         *)
             print_json_bool "result" '0'
@@ -384,7 +389,7 @@ set_init_action() {
 
 # ── 配置校验 ───────────────────────────────────────────────
 validate_config() {
-    local content="$1" out rc tmp
+    local content="$1" out rc tmp tmpdir
 
     if ! check_dae_binary; then
         json_init
@@ -393,14 +398,21 @@ validate_config() {
         json_dump; json_cleanup; return
     fi
 
-    tmp="/tmp/dae-validate-$$.dae"
+    # mktemp -d 建 0700 私有目录（目录名不可预测，防预建篡改/窥视），内部文件名须以 .dae 结尾；
+    # trap 兜住中途异常退出整目录清理。
+    tmpdir="$(mktemp -d /tmp/dae-validate.XXXXXX)" || {
+        json_init; json_add_boolean 'valid' '0'
+        json_add_string 'message' 'cannot create temp dir'
+        json_dump; json_cleanup; return
+    }
+    trap "rm -rf '$tmpdir'" EXIT
+    tmp="$tmpdir/config.dae"
     # 空 content 就按空配置校验。不能回落到 cp $CONF —— 那样编辑器空着点 Validate
     # 会报 "Config is valid"，实际验的是磁盘上的旧配置。
     printf '%s' "$content" > "$tmp"
-    chmod 600 "$tmp"
     out="$("$PROG" validate -c "$tmp" 2>&1)"
     rc=$?
-    rm -f "$tmp"
+    rm -rf "$tmpdir"
     json_init
     if [ $rc -eq 0 ]; then
         json_add_boolean 'valid' '1'

@@ -193,6 +193,7 @@ fetch_progress() {
     else
         _fp_rc=$?
     fi
+    _fp_pid=''    # 已回收的 PID 不再留给 EXIT trap kill，避免 PID 复用误伤
     _fp_el=$(( $(date +%s) - _fp_t0 ))
     if [ "$_fp_el" -le 0 ]; then _fp_el=1; fi
     if [ -f "$_fp_out" ]; then
@@ -676,10 +677,15 @@ stop_dae() {
         run_timeout 60 systemctl stop dae && dae_stopped='1'
     fi
 
-    # 停服兜底：60 秒还没停下来（进程还活着），就不继续换二进制。
+    # 停服兜底：不看 init 返回值（它返回 0 也可能进程还没退干净），只看进程是否还在。
+    # 给最多 3 秒收尾后仍活着（含非 procd 方式运行的进程），就不继续换二进制：
     # 否则 cp 会失败（Text file busy），或者更糟——更新永远挂在 stop 上。
     # 这时旧二进制仍在原位运行，服务不受影响，报错退出让用户重试即可。
-    if [ "$dae_stopped" != '1' ] && dae_running; then
+    for _ in 1 2 3; do
+        dae_running || break
+        sleep 1
+    done
+    if dae_running; then
         echo "${RED}error: dae is still running after 60s — refusing to replace the binary.${RESET}"
         echo "${YELLOW}       Old dae is still in place and running. Retry later, or reboot the router.${RESET}"
         exit 1
@@ -715,15 +721,19 @@ start_dae() {
     # 所以只能等一会儿看进程到底在不在。
     # 窗口取 4 秒：procd 的 respawn 默认 5 秒后才重新拉起，窗口短于它，
     # 才不会把"崩溃→被 respawn 拉起来"误判成启动成功。
-    local i
+    # 必须 4 次检查（第 1/2/3/4 秒）每次都在跑才算成功，避免第 1 秒在跑随后秒崩却判成功。
+    local i alive=0
     for i in 1 2 3 4; do
         sleep 1
         if dae_running; then
-            echo "${GREEN}dae started.${RESET}"
-            rm -f "$WAS_RUNNING_FLAG"
-            return 0
+            alive=$((alive + 1))
         fi
     done
+    if [ "$alive" -eq 4 ]; then
+        echo "${GREEN}dae started.${RESET}"
+        rm -f "$WAS_RUNNING_FLAG"
+        return 0
+    fi
 
     echo "${RED}Failed to start dae — see /var/log/dae/dae.log for the reason.${RESET}"
     if [ ! -f /etc/dae/config.dae ]; then
@@ -896,9 +906,11 @@ EOF
 current_dir="$(pwd)"
 cd /tmp || { echo "${YELLOW}Cannot cd to /tmp${RESET}"; exit 1; }
 # 中途失败也要清掉安装阶段的临时目录与残留压缩包；_fp_pid 是还在跑的后台 curl。
-# 注意 kill 在 && 列表末位：对已退出的 pid 会失败并触发 set -e 中断 trap，
-# 所以用 { kill || true; } 兜底，保证 trap 正常走完、退出状态不被污染。
-trap '[ -n "$_geo_stage" ] && rm -rf "$_geo_stage"; [ -n "$_dae_stage" ] && rm -rf "$_dae_stage"; rm -f dae-linux-*.zip dae-linux-*.zip.dgst; [ -n "$_fp_pid" ] && { kill "$_fp_pid" 2>/dev/null || true; }; cd "$current_dir"; true' EXIT INT TERM
+# EXIT trap 负责清理；INT/TERM 转成 exit，让脚本在清理后真正退出，而不是删完临时目录继续装。
+# 用 { kill || true; } 兜底，保证 set -e 下对已退出 pid 的 kill 不会中断清理。
+trap '[ -n "$_geo_stage" ] && rm -rf "$_geo_stage"; [ -n "$_dae_stage" ] && rm -rf "$_dae_stage"; rm -f dae-linux-*.zip dae-linux-*.zip.dgst; [ -n "$_fp_pid" ] && { kill "$_fp_pid" 2>/dev/null || true; }; cd "$current_dir"; true' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 if [ $# -eq 0 ]; then
     # 不带参数只打印帮助：手动执行时不会因为手滑就把 dae 换掉。

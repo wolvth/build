@@ -306,7 +306,7 @@ return view.extend({
 
 				_configLoadError = err;
 				ui.addTimeLimitedNotification(_('Cannot read the config'),
-					E('p', {}, _('%s could not be read: %s. Saving is blocked until the page is reloaded.').format(CONF, err)), 8000, 'error');
+					E('p', {}, [_('%s could not be read: %s. Saving is blocked until the page is reloaded.').format(CONF, err)]), 8000, 'error');
 				return '';
 			});
 		};
@@ -347,7 +347,7 @@ return view.extend({
 		// 页面加载时没读到配置，就别让保存把原文件覆盖成空内容
 		if (_configLoadError) {
 			ui.addTimeLimitedNotification(_('Save aborted'),
-				E('p', {}, _('%s could not be read when this page loaded (%s). Reload the page before editing.').format(CONF, _configLoadError)), 8000, 'error');
+				E('p', {}, [_('%s could not be read when this page loaded (%s). Reload the page before editing.').format(CONF, _configLoadError)]), 8000, 'error');
 			return Promise.resolve(false);
 		}
 
@@ -368,7 +368,7 @@ return view.extend({
 				E('p', {}, _('Use the hot reload button for most changes; some options (e.g. global / tproxy) only take effect after Restart.')), 5000, 'info');
 			return true;
 		}).catch(function(err) {
-			ui.addTimeLimitedNotification(_('Save failed'), E('p', String(err)), 8000, 'error');
+			ui.addTimeLimitedNotification(_('Save failed'), E('p', [String(err)]), 8000, 'error');
 			return false;
 		});
 	},
@@ -411,12 +411,12 @@ return view.extend({
 						ui.addTimeLimitedNotification(null, E('p', '\u2713 ' + _('Config is valid')), 5000, 'info');
 					} else {
 						ui.addTimeLimitedNotification(_('Validation failed'),
-							E('p', res && res.message || _('Validation failed')), 8000, 'error');
+							E('p', {}, [res && res.message || _('Validation failed')]), 8000, 'error');
 					}
 				}).catch(function(err) {
 					if (settled) return;
 					finish();
-					ui.addTimeLimitedNotification(_('Validation error'), E('p', String(err)), 8000, 'error');
+					ui.addTimeLimitedNotification(_('Validation error'), E('p', [String(err)]), 8000, 'error');
 				});
 			},
 		}, [_('Validate')]);
@@ -468,7 +468,7 @@ return view.extend({
 				}).catch(function(err) {
 					if (settled) return;
 					finish();
-					ui.addTimeLimitedNotification(_('Save failed'), E('p', {}, String(err)), 8000, 'error');
+					ui.addTimeLimitedNotification(_('Save failed'), E('p', {}, [String(err)]), 8000, 'error');
 				});
 			},
 		}, [_('Save')]);

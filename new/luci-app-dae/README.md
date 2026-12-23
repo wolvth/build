@@ -62,7 +62,7 @@ new/luci-app-dae/
   （`rc.common` 的 `start()` 会吞掉 `start_service` 的 `return 1`）
 - 操作期间 `_busy` 锁住按钮，轮询不会把按钮重新点亮
 - 状态 / 版本 / 按钮就地刷新，不整页 reload；内联提示 + 30s 看门狗
-- 两段式更新轮询 + `finish()` 收尾，前 5 分钟 3s 一次、之后降频
+- 两段式更新轮询 + `finish()` 收尾，前 5 分钟 3s 一次、之后降频；轮询在飞去重、旧轮询回调不改新轮询 UI；Hot reload 也走 `_busy`/`setBusy`
 
 ### 配置编辑器（`overview.js`）
 
@@ -88,7 +88,7 @@ nightly 固定 tag、CDN 回退、geo 三源、断点续传 `-C -`、下载总�
 | UI 自启拨杆 | `/etc/rc.d/S99dae` 软链 = **开机自启** |
 | `dae.config.enabled` | **总开关**，=0 时全局禁止启动；缺项时按 1 处理 |
 | `init.d` 的提示 | 写进 `dae.log`，LuCI「启动失败」弹窗读它 |
-| 运行时互斥 | honk 进程在跑时 `start_service` 直接拒绝启动 |
+| 运行时互斥 | honk 进程在跑时 `start_service` 先停 honk（最多等 10s）再启动 dae（`a21a7b5`） |
 | nightly 渠道 | 走固定 tag `nightly`，不做「最新」查找、不比版本号 |
 | 顶层 `touch /etc/config/dae` | 入口兜底，避免「进不去页面 → 没法触发建文件」死锁 |
 | 折叠状态 | 只存本机浏览器 localStorage，不跨设备同步 |
@@ -103,7 +103,7 @@ nightly 固定 tag、CDN 回退、geo 三源、断点续传 `-C -`、下载总�
 | 一次更新最坏 | **2400s ≈ 40 分钟** |
 | 死链判定 | 30 秒内平均速度低于 1KB/s 立即失败 |
 | geo 源顺序 | GitHub Release → GitHub raw(release 分支) → jsDelivr |
-| 更新锁 | `/var/run/dae-update.lock`，PID 另存 `.lock.pid`；只读接口扫 `/proc` cmdline 判活，仅 `lock_stale` 用 `kill -0` |
+| 更新锁 | `/var/run/dae-update.lock`，PID 另存 `.lock.pid`，属主令牌 `.owner`；父进程 `noclobber` 原子建锁；只读判活与 stale 接管统一走 `lock_stale`（锁龄 >10s 且 `kill -0` 失败才算中断），两把锁互不阻塞、收尾按属主令牌删锁 |
 
 `jsDelivr @release` 的大文件 dat 缓存比 `.sha256sum` 慢一拍，实测会给出
 「旧 dat + 新 sum」，只算形式上的兜底；校验会挡住坏文件，不会误装。
