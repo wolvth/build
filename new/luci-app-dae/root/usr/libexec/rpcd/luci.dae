@@ -218,6 +218,24 @@ geo_mtime() {
     echo "$m"
 }
 
+# api 面板是否配置：主配置 + config.d/*.dae 独立文件中任一处 api 块
+# 同时有 enabled: true 与 ui: 即视为开启。兼容 dae 的 api {} 与 honk 的
+# experimental { native_api {} }（/etc/honk/config.d/api.dae 即后者）。
+api_ui_configured() {
+    local f
+    for f in "$@"; do
+        [ -r "$f" ] || continue
+        awk '
+            /^[[:space:]]*(api|native_api)[[:space:]]*\{/ { in_api=1; next }
+            in_api && /^[[:space:]]*\}/ { in_api=0 }
+            in_api && /^[[:space:]]*enabled[[:space:]]*:[[:space:]]*true([[:space:]]*#.*)?$/ { en=1 }
+            in_api && /^[[:space:]]*ui[[:space:]]*:/ { ui=1 }
+            END { exit !(en && ui) }
+        ' "$f" && return 0
+    done
+    return 1
+}
+
 get_init_status() {
     local name="$1"
     [ "$name" = "$NAME" ] || { print_json_bool "result" '0'; return; }
@@ -238,17 +256,8 @@ get_init_status() {
     fi
     json_add_string 'version' "$version"
     json_add_string 'update_channel' "$channel"
-    # api 面板是否配置（config.dae 的 api 段同时有 enabled: true 与 ui:）
     local api_enabled=0
-    if [ -r "$CONF" ] && awk '
-        /^[[:space:]]*api[[:space:]]*\{/ { in_api=1; next }
-        in_api && /^[[:space:]]*\}/ { in_api=0 }
-        in_api && /^[[:space:]]*enabled[[:space:]]*:[[:space:]]*true([[:space:]]*#.*)?$/ { en=1 }
-        in_api && /^[[:space:]]*ui[[:space:]]*:/ { ui=1 }
-        END { exit !(en && ui) }
-    ' "$CONF"; then
-        api_enabled=1
-    fi
+    api_ui_configured "$CONF" /etc/dae/config.d/*.dae && api_enabled=1
     json_add_boolean 'api_enabled' "$api_enabled"
 
     # 锁在 + 进程活着 = 真在更新；锁在但进程没了 = 上次被中断（stale）。

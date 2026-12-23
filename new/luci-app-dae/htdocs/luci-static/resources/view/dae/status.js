@@ -378,6 +378,7 @@ var statusWidget = baseclass.extend({
 			);
 		}
 
+		var self = this;
 		return Promise.all([
 			settle(getInitStatus(NAME)),
 			settle(checkKernelCompat()),
@@ -396,6 +397,7 @@ var statusWidget = baseclass.extend({
 			}
 
 			var s = (statusRes.value && statusRes.value[NAME]) || { version: null, enabled: null, running: null };
+			self._apiEnabled = !!s.api_enabled;
 			var k = (compatRes.ok && compatRes.value) || {};
 
 			// ── Status ────────────────────────────────────────────
