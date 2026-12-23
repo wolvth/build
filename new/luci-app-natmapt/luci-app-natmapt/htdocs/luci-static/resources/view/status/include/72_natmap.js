@@ -42,15 +42,25 @@ function getStatus() {
 	});
 }
 
-/* 转发三列来自 UCI，状态文件里没有；按 section id 取，行 key 就是 section id */
-function forwardInfo(sid) {
+/* 转发三列来自 UCI，状态文件里没有；按 section id 取，行 key 就是 section id。
+ * 单元格经 E()/dom.append() 插入，字符串会走 innerHTML，因此所有动态值都用
+ * %h 做 HTML 转义。 */
+function esc(v) {
+	return (v == null) ? '' : '%h'.format(String(v));
+}
+
+function forwardInfo(sid, st) {
 	let cfg = uci.get(conf, sid) || {};
 	let enabled = cfg.forward === '1';
 	let mode = cfg.forward_mode === 'dnat' ? _('Firewall DNAT') : _('Via natmap');
+	let target = cfg.forward_target || '-';
+	let fport = cfg.forward_port != null ? cfg.forward_port : '-';
+	if (enabled && String(cfg.forward_port) === '0' && st && st.port != null)
+		fport = st.port;
 	return [
-		enabled ? mode : _('No'),
-		enabled ? (cfg.forward_target || '-') : _('No'),
-		enabled ? (cfg.forward_port != null ? cfg.forward_port : '-') : _('No')
+		enabled ? esc(mode) : esc(_('No')),
+		enabled ? esc(target) : esc(_('No')),
+		enabled ? esc(fport) : esc(_('No'))
 	];
 }
 
@@ -60,7 +70,7 @@ return baseclass.extend({
 	load() {
 		return Promise.all([
 			getStatus(),
-			uci.load(conf)
+			L.resolveDefault(uci.load(conf), null)
 		]);
 	},
 
@@ -86,13 +96,13 @@ return baseclass.extend({
 		if (status) {
 			Object.keys(status).forEach(sid => {
 				rows.push([
-					status[sid].comment ? status[sid].comment + ' (' + sid + ')' : sid,
-					status[sid].protocol,
-					status[sid].inner_ip,
-					status[sid].inner_port,
-					status[sid].ip,
-					status[sid].port,
-					...forwardInfo(sid)
+					esc(status[sid].comment ? status[sid].comment + ' (' + sid + ')' : sid),
+					esc(status[sid].protocol),
+					esc(status[sid].inner_ip),
+					esc(status[sid].inner_port),
+					esc(status[sid].ip),
+					esc(status[sid].port),
+					...forwardInfo(sid, status[sid])
 				])
 			})
 		};

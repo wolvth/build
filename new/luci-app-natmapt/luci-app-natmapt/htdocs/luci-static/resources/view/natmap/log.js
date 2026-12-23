@@ -82,7 +82,10 @@ return view.extend({
 			var lines = decorate(rawLines).filter(function(l) {
 				return !q || l.toLowerCase().includes(q);
 			});
-			dom.content(box, lines.length ? lines.join('\n') : _('Log is empty.'));
+			// textContent, not dom.content(): LuCI's dom.append() assigns
+			// innerHTML for plain strings, which would parse log lines (e.g.
+			// "<comment>" or HTTP response bodies) as HTML.
+			box.textContent = lines.length ? lines.join('\n') : _('Log is empty.');
 			if (atBottom)
 				requestAnimationFrame(function() { box.scrollTop = box.scrollHeight; });
 		}
@@ -98,20 +101,22 @@ return view.extend({
 			// A full read on every poll wastes rpcd bandwidth on a multi-MB
 			// log and replaces the text node, which drops the user's selection.
 			return fs.stat(LOG_FILE).then(function(st) {
-				var sig = st.size + ':' + st.mtime;
+				var sig = st.size + ':' + st.mtime + ':' + (st.ctime || 0) + ':' + (st.inode || 0);
 				if (sig === lastSig)
 					return;
 
 				return fs.read_direct(LOG_FILE, 'text').then(function(content) {
 					lastSig = sig;
-					rawLines = (content || '').trim().split(/\r?\n/);
+					var trimmed = (content || '').trim();
+					rawLines = trimmed ? trimmed.split(/\r?\n/) : [];
 					paint();
 				});
 			}).catch(function() {
 				// Keep whatever is on screen: a transient rpc failure should
 				// not blank the view. Only report when nothing was ever loaded.
-				if (!rawLines.length)
-					dom.content(box, _('Log file does not exist or is empty.'));
+				if (!rawLines.length) {
+					box.textContent = _('Log file does not exist or is empty.');
+				}
 			});
 		}));
 
@@ -132,6 +137,7 @@ return view.extend({
 						'click': function() {
 							ui.hideModal();
 							fs.write(LOG_FILE, '').then(function() {
+								lastSig = null;
 								rawLines = [];
 								paint();
 							}).catch(function(e) {

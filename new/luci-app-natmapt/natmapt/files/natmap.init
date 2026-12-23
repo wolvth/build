@@ -19,6 +19,7 @@ STATUS_PATH=/var/run/natmap
 # Dedicated log on tmpfs. The natmap process AND every callback script write
 # here instead of syslog; the LuCI "NATMap / Log" tab reads this file.
 LOG_FILE=/var/log/natmap.log
+LOG_LOCK=/var/run/natmap/.log.lock
 LOG_MAX_BYTES=2097152
 LOG_KEEP_LINES=1000
 
@@ -27,13 +28,15 @@ LOG_KEEP_LINES=1000
 # PATH (which is where the `logger` shim lives). A bare `logger` here
 # resolves to busybox /usr/bin/logger and lands in syslog instead.
 # Keep the same "[timestamp] [tag] message" shape as the shim so the LuCI
-# Log view renders these lines identically.
+# Log view renders these lines identically. All log writers take the same
+# flock so log_guard can rotate the file in place without racing appends.
 natmap_log() {
         local dir
         dir="$(dirname "$LOG_FILE")"
         [ -d "$dir" ] || mkdir -p "$dir" 2>/dev/null || return 0
-        printf '[%s] [natmap] %s\n' \
-                "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$LOG_FILE" 2>/dev/null
+        mkdir -p "${STATUS_PATH:-/var/run/natmap}" 2>/dev/null
+        ( flock 9 2>/dev/null; printf '[%s] [natmap] %s\n' \
+                "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$LOG_FILE" 2>/dev/null ) 9>>"${LOG_LOCK:-/var/run/natmap/.log.lock}" 2>/dev/null
 }
 
 # Report an init-side validation/operational error: keep the original stderr
@@ -219,6 +222,9 @@ fwmark_match() {
 }
 
 natmap_instance() {
+        # Local so a recovered dynamic port can never leak into the next
+        # section: config_foreach calls this function in the same shell.
+        local PUBPORT
 
         # A dynamic forward port (forward_port=0) is only known at runtime:
         # update.sh exports PUBPORT when it re-submits that instance. A plain
@@ -252,8 +258,27 @@ natmap_instance() {
         # environment into it. update.sh re-submits this very instance from a
         # callback whose PATH already carries the shim prefix, which used to add
         # one more prefix to the definition on every dynamic-port change.
+        #
+        # log_stdout / log_stderr select which streams go to the dedicated log
+        # (both default on); when neither is set the wrapper is a plain exec.
+        # The awk line reader appends each line through the shared log flock so
+        # log_guard's in-place rotation cannot race it. Stale per-PID FIFOs
+        # left by killed instances are removed before creating this one.
+        local _log_fifo=0 _log_redir="" _log_direct="" _wrap=""
+        if [ "${log_stdout:-1}" = 1 ] && [ "${log_stderr:-1}" = 1 ]; then
+                _log_fifo=1; _log_redir="> \$F 2>&1"; _log_direct=">> '$LOG_FILE' 2>&1"
+        elif [ "${log_stdout:-1}" = 1 ]; then
+                _log_fifo=1; _log_redir="> \$F"; _log_direct=">> '$LOG_FILE'"
+        elif [ "${log_stderr:-1}" = 1 ]; then
+                _log_fifo=1; _log_redir="2> \$F"; _log_direct="2>> '$LOG_FILE'"
+        fi
+        if [ "$_log_fifo" = 1 ]; then
+                _wrap="export PATH='/usr/lib/natmap/bin:/usr/sbin:/usr/bin:/sbin:/bin'; for _old in /var/run/natmap/.log.*; do [ -e \"\$_old\" ] || continue; _op=\"\${_old##*.log.}\"; [ -d \"/proc/\$_op\" ] || rm -f \"\$_old\"; done; F=/var/run/natmap/.log.\$\$; rm -f \$F; mkfifo \$F || exec \"\$@\" $_log_direct; ( awk '{ printf \"[%s] %s\\n\", strftime(\"%Y-%m-%d %H:%M:%S\"), \$0; fflush() }' < \$F | while IFS= read -r _l; do ( flock 9 2>/dev/null; printf '%s\\n' \"\$_l\" >> '$LOG_FILE' ) 9>>'$LOG_LOCK' 2>/dev/null; done; rm -f \$F ) & exec \"\$@\" $_log_redir"
+        else
+                _wrap="export PATH='/usr/lib/natmap/bin:/usr/sbin:/usr/bin:/sbin:/bin'; exec \"\$@\""
+        fi
         procd_set_param command /bin/sh -c \
-                "export PATH='/usr/lib/natmap/bin:/usr/sbin:/usr/bin:/sbin:/bin'; F=/var/run/natmap/.log.\$\$; rm -f \$F; mkfifo \$F || exec \"\$@\" >> '$LOG_FILE' 2>&1; ( awk '{ printf \"[%s] %s\\n\", strftime(\"%Y-%m-%d %H:%M:%S\"), \$0 }' < \$F >> '$LOG_FILE'; rm -f \$F ) & exec \"\$@\" > \$F 2>&1" \
+                "$_wrap" \
                 natmap-exec "$PROG" \
                 ${interval:+-k "$interval"} \
                 ${stun_cycle:+-c "$stun_cycle"} \
@@ -351,13 +376,14 @@ natmap_instance() {
         procd_open_data
         # configure firewall
         json_add_array firewall
+                # fw4 resolves the zone name from the device. An empty result
+                # means bind_ifname belongs to no zone at all: a redirect would
+                # then carry no `src` and match traffic from EVERY zone, and an
+                # input ACCEPT rule would be dropped by fw4 with a zone warning.
+                # Skip either rule loudly instead.
+                local _fw_src
+                _fw_src="$($FW -q device "$bind_ifname" 2>/dev/null)"
                 if [ "$forward" = 1 -a "$forward_mode" = "dnat" ]; then
-                        # fw4 resolves the zone name from the device. An empty
-                        # result means bind_ifname belongs to no zone at all; the
-                        # redirect would then carry no `src` and match traffic
-                        # from EVERY zone. Skip the rule loudly instead.
-                        local _fw_src
-                        _fw_src="$($FW -q device "$bind_ifname" 2>/dev/null)"
                         if [ -z "$_fw_src" ]; then
                                 natmap_log "section $1: bind_ifname '$bind_ifname' not in any firewall zone, DNAT rule skipped"
                         else
@@ -380,6 +406,9 @@ natmap_instance() {
                         fi
                 fi
                 if [ "$forward" = 1 -a "$forward_mode" = "via" -o "$forward" = 0 ]; then
+                        if [ -z "$_fw_src" ]; then
+                                natmap_log "section $1: bind_ifname '$bind_ifname' not in any firewall zone, input rule skipped"
+                        else
                         json_add_object ''
                         json_add_string type rule
                         json_add_string target ACCEPT
@@ -387,11 +416,12 @@ natmap_instance() {
                         json_add_string family "$family"
                         json_add_string proto "$proto"
                         json_add_string direction in
-                        json_add_string src "$($FW -q device $bind_ifname)"
+                        json_add_string src "$_fw_src"
                         #json_add_string dest '' # '' = input
                         #json_add_string dest_ip "$bind_ip" # fix for #11 (The external address of the firewall will not be updated), fw4 cannot add `iifname` rule in `<action>_<fw zone>` chain
                         json_add_string dest_port "$port"
                         json_close_object
+                        fi
                 fi
         json_close_array
         procd_close_data
@@ -497,13 +527,22 @@ wan_refresh() {
 }
 
 clear_status_files() {
-        local f pid sid="$1"
+        local f pid sid="$1" _info _live=""
 
-        # Only reap status files whose owning natmap process has exited.
+        # A status file belongs to a live instance when procd still tracks its
+        # PID. This is authoritative right after procd_kill: the dying process
+        # is already gone from procd even if its /proc comm check still
+        # passes. Fall back to the /proc identity check if the procd query
+        # fails, so a transient ubus error can never wipe every status file.
         # procd can keep an instance running across a reload when its command
         # is unchanged, and update.sh only fires when the public IP/port
         # changes; a blanket wipe here leaves stable instances with no way to
         # rebuild their status file, so LuCI shows "none" forever.
+        _info="$(/etc/init.d/natmap info 2>/dev/null)"
+        if [ -n "$_info" ]; then
+                _live=" $(printf '%s' "$_info" | \
+                        jsonfilter -qe '@["natmap"].instances.*.pid' 2>/dev/null | tr '\n' ' ') "
+        fi
         mkdir -p "${STATUS_PATH}" 2>/dev/null
         pushd "${STATUS_PATH}" >/dev/null
         for f in *.json; do
@@ -512,11 +551,15 @@ clear_status_files() {
                 case "$pid" in
                         ''|*[!0-9]*) continue ;;
                 esac
-                # A live NATMAP instance owns its status file. Check the
-                # process identity, not just PID existence: a recycled PID
-                # would otherwise keep an orphan alive forever.
-                [ -r "/proc/$pid/comm" ] && \
-                        [ "$(cat "/proc/$pid/comm" 2>/dev/null)" = "natmap" ] && continue
+                if [ -n "$_info" ]; then
+                        case "$_live" in *" $pid "*) continue ;; esac
+                else
+                        # A live NATMAP instance owns its status file. Check the
+                        # process identity, not just PID existence: a recycled PID
+                        # would otherwise keep an orphan alive forever.
+                        [ -r "/proc/$pid/comm" ] && \
+                                [ "$(cat "/proc/$pid/comm" 2>/dev/null)" = "natmap" ] && continue
+                fi
                 if [ -n "$sid" ]; then
                         [ "$(jsonfilter -q -i "$f" -e '@.sid' 2>/dev/null)" = "$sid" ] || continue
                 fi
@@ -698,10 +741,16 @@ service_triggers() {
 
 # --- collect required bind_ifname targets from config ---
 _collect_required_ifaces() {
-        local iface enable
+        local iface="" enable="" family=""
         config_get iface "$1" bind_ifname
         config_get enable "$1" enable 0
         [ "$enable" = "1" ] || return 0
+        config_get family "$1" family ipv4
+        if [ "$family" = "ipv6" ]; then
+                NEED_V6=$(( ${NEED_V6:-0} + 1 ))
+        else
+                NEED_V4=$(( ${NEED_V4:-0} + 1 ))
+        fi
         if [ -n "$iface" ]; then
                 # deduplicate
                 case " $REQUIRED_IFACES " in
@@ -729,7 +778,17 @@ wait_for_interfaces() {
 
         # Build target interface list from natmap config
         REQUIRED_IFACES=""
+        NEED_V4=0
+        NEED_V6=0
         config_foreach _collect_required_ifaces "$NATMAPSECTION"
+        # "auto": wait for IPv6 only when every enabled section is IPv6
+        if [ "$family" = "auto" ]; then
+                if [ "$NEED_V4" = 0 ] && [ "$NEED_V6" = 1 ]; then
+                        family=ipv6
+                else
+                        family=ipv4
+                fi
+        fi
 
         # Fallback: if no explicit bind_ifname, use default WAN devices
         if [ -z "$REQUIRED_IFACES" ]; then
@@ -752,7 +811,7 @@ wait_for_interfaces() {
                         total=$((total + 1))
                         if [ "$family" = "ipv6" ]; then
                                 ip -6 addr show dev "$iface" 2>/dev/null \
-                                        | grep -qv 'scope link' && ready=$((ready + 1))
+                                        | grep -q 'inet6 .*scope global' && ready=$((ready + 1))
                         else
                                 ip -4 addr show dev "$iface" 2>/dev/null \
                                         | grep -q 'inet ' && ready=$((ready + 1))
@@ -776,7 +835,7 @@ wait_for_interfaces() {
                         total=$((total + 1))
                         if [ "$family" = "ipv6" ]; then
                                 ip -6 addr show dev "$iface" 2>/dev/null \
-                                        | grep -qv 'scope link' && ready=$((ready + 1))
+                                        | grep -q 'inet6 .*scope global' && ready=$((ready + 1))
                         else
                                 ip -4 addr show dev "$iface" 2>/dev/null \
                                         | grep -q 'inet ' && ready=$((ready + 1))
@@ -792,7 +851,7 @@ start_service() {
         # Only wait during actual boot (procd coldplug), not on uci commit / reload
         # /tmp/.natmap_booted is a one-shot marker: created after first successful start
         if [ ! -f /tmp/.natmap_booted ]; then
-                wait_for_interfaces ipv4
+                wait_for_interfaces auto
                 # __network_ifstatus() caches the whole `network.interface dump`
                 # on first use and network_find_wan()/network_get_device() both
                 # go through it. Without this flush the re-probe below would
@@ -801,14 +860,13 @@ start_service() {
                 network_flush_cache
                 # Re-probe all NICs now that interfaces should have addresses
                 define_nic
-                # Mark boot complete even when the service is disabled below, so
-                # a later reload does not repeat the (up to BOOT_TIMEOUT second)
-                # wait. /tmp is tmpfs, so a reboot clears it again.
-                touch /tmp/.natmap_booted 2>/dev/null
         fi
 
         config_foreach validate_section_global "$GLOBALSECTION" define_global || return $?
-        [ "${GLOBAL_enable:=0}" == "0" ] && return 0
+        # Mark boot complete even when the service is disabled, so a later
+        # reload does not repeat the (up to BOOT_TIMEOUT second) wait. /tmp is
+        # tmpfs, so a reboot clears it again.
+        [ "${GLOBAL_enable:=0}" == "0" ] && { touch /tmp/.natmap_booted 2>/dev/null; return 0; }
 
         if [ -n "$sid" ]; then
                 clear_status_files "$sid"
@@ -823,13 +881,20 @@ start_service() {
         # (re)submitted.
         [ -n "$sid" ] || reap_removed_sections
 
-        # Seed the WAN fingerprint so the first interface event after a
-        # boot/reload is not mistaken for an address change.
+        # Seed the WAN fingerprint only on a full start: a single-section
+        # restart (restart_instance / update.sh RWFW) must not overwrite the
+        # fingerprint while a wan_refresh for a real WAN change is pending.
         mkdir -p "$STATUS_PATH" 2>/dev/null
-        wan_fingerprint > "${STATUS_PATH}/.wan_fp" 2>/dev/null
-        # Remember which firewall config this definition was built against;
-        # fw_refresh() only resubmits when /etc/config/firewall really changed.
-        [ -z "$sid" ] && md5sum /etc/config/firewall 2>/dev/null | cut -d' ' -f1 > "${STATUS_PATH}/.fw_hash" 2>/dev/null
+        if [ -z "$sid" ]; then
+                wan_fingerprint > "${STATUS_PATH}/.wan_fp" 2>/dev/null
+                # Remember which firewall config this definition was built
+                # against; fw_refresh() only resubmits on a real change.
+                md5sum /etc/config/firewall 2>/dev/null | cut -d' ' -f1 > "${STATUS_PATH}/.fw_hash" 2>/dev/null
+                # Mark boot complete only after the first full start has
+                # seeded .wan_fp, so an early interface event cannot take the
+                # first-fingerprint branch against an unseeded file.
+                touch /tmp/.natmap_booted 2>/dev/null
+        fi
 
         # Heartbeat: natmap only writes when the public address/port changes, so
         # without this the log stays empty for hours and looks broken.
@@ -849,14 +914,13 @@ start_service() {
                                 [ -f '$LOG_FILE' ] || continue
                                 size=\$(wc -c < '$LOG_FILE' 2>/dev/null || echo 0)
                                 if [ \"\$size\" -gt $LOG_MAX_BYTES ]; then
-                                        tail -n $LOG_KEEP_LINES '$LOG_FILE' > '$LOG_FILE.tmp' 2>/dev/null &&
-                                        cat '$LOG_FILE.tmp' > '$LOG_FILE' 2>/dev/null
-                                        rm -f '$LOG_FILE.tmp'
+                                        ( flock 9 2>/dev/null; tail -n $LOG_KEEP_LINES '$LOG_FILE' > '$LOG_FILE.tmp' 2>/dev/null &&
+                                        cat '$LOG_FILE.tmp' > '$LOG_FILE' 2>/dev/null; rm -f '$LOG_FILE.tmp' ) 9>>'$LOG_LOCK' 2>/dev/null
                                 fi
                                 if [ \"\$hb\" -ge 1440 ]; then
                                         hb=0
                                         n=\$(pgrep -f '^/usr/bin/natmap' 2>/dev/null | wc -l)
-                                        printf '[%s] [natmap] heartbeat: %s natmap instances running\n' \"\$(date '+%Y-%m-%d %H:%M:%S')\" \"\$n\" >> '$LOG_FILE' 2>/dev/null
+                                        ( flock 9 2>/dev/null; printf '[%s] [natmap] heartbeat: %s natmap instances running\n' \"\$(date '+%Y-%m-%d %H:%M:%S')\" \"\$n\" >> '$LOG_FILE' ) 9>>'$LOG_LOCK' 2>/dev/null
                                 fi
                         done
                 "
@@ -904,9 +968,14 @@ fw_refresh() {
         _cur="$(md5sum /etc/config/firewall 2>/dev/null | cut -d' ' -f1)"
         _old="$(cat "$STATUS_PATH/.fw_hash" 2>/dev/null)"
         [ -n "$_cur" ] && [ "$_cur" = "$_old" ] && return 0
-        rc_procd start_service
-        printf '%s' "$_cur" > "$STATUS_PATH/.fw_hash" 2>/dev/null
+        # fw4's `device` lookup reads /var/run/fw4.state, which still holds
+        # the previous firewall load. Reload the firewall FIRST so
+        # start_service() resolves zones against the new config, then
+        # re-submit definitions; procd's service.data.update trigger makes
+        # fw4 re-render once the natmap firewall data actually changed.
         /etc/init.d/firewall reload >/dev/null 2>&1
+        rc_procd start_service || return $?
+        printf '%s' "$_cur" > "$STATUS_PATH/.fw_hash" 2>/dev/null
 }
 
 restart_all() {
@@ -916,6 +985,17 @@ restart_all() {
 
 restart_instance() {
         [ -n "${1:-}" ] || return 1
+        # rc_procd uses `service add` when a section id is given. If the
+        # service was fully stopped (procd has no instance entry at all), that
+        # would create a partial service with only this section and no
+        # log_guard; do a full start instead.
+        local _inst
+        _inst="$(/etc/init.d/natmap info 2>/dev/null | \
+                jsonfilter -qe '@["natmap"].instances.*.running' 2>/dev/null)"
+        if [ -z "$_inst" ]; then
+                start
+                return $?
+        fi
         stop "$1"
         start "$1"
 }

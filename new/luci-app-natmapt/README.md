@@ -31,7 +31,7 @@ new/luci-app-natmapt/
 3. 单实例重启波及同接口所有实例（上游都绑 `br-lan`）→ 删 `br-lan`，只绑 `bind_ifname`。
 4. 开机 WAN 拨号慢，实例先崩 → 等接口就绪 + 一次性 booted 标记 + 空指纹自愈。
 5. procd 5 次/小时就放弃重启 → `respawn 3600 5 0`，永不放弃。
-6. 网络异常/通知：多 WAN 部分断线指纹修复、firewall 配置触发 `fw_refresh`（配置哈希 + 实例条目守卫）、通知/DDNS/custom 按映射去重、后台重试代际守卫、RWFW 自重启后置 + 收敛保护、校验错误入专用日志（写失败不影响校验计数）、30 分钟心跳。
+6. 网络异常/通知：多 WAN 部分断线指纹修复、firewall 配置触发 `fw_refresh`（先 `firewall reload` 刷新 `fw4.state` 再重提交定义；配置哈希 + 实例条目守卫）、通知/DDNS/custom 按映射去重（仅回调成功后才写状态，实例重启杀后台重试不会丢）、后台重试代际令牌（映射 key + 调用 `$$`）、RWFW 自重启后置 + 收敛保护（收敛后清计数）、校验错误入专用日志（写失败不影响校验计数）、24 小时心跳；日志写入/轮转共用 flock，`log_stdout`/`log_stderr` 生效，启动时清理残留 FIFO；`PUBPORT` 函数内 `local`；单 section 重启不覆盖 `.wan_fp`。
 
 保留单实例刷新等手动语义，但改用显式命令（`resync`/`restart_all`/`restart_instance`/`fw_refresh`），不再依赖 `reload` 的空串/无参魔法分派。
 
@@ -45,22 +45,22 @@ new/luci-app-natmapt/
 界面包 include 官方 `luci.mk`，po 只放 `zh_Hans/natmap.po`，中文翻译包自动生成。
 Telegram 加固通知脚本随核心包安装（上游拆成独立包，这里提升进核心，避免漏装后通知静默失败）。
 
-> 已知依赖缺口（暂未处理）：核心未声明 `+jq`（Telegram 脚本运行需要，本机由其他包提供）；界面包未声明 `+natmapt`；核心内置 `Telegram` 与 feed 的 `natmapt-notify-script-telegram` 文件归属重叠。
+> 已知依赖缺口（暂未处理）：界面包未声明 `+natmapt`；核心内置 `Telegram` 与 feed 的 `natmapt-notify-script-telegram` 文件归属重叠。核心已声明 `+jq`（Telegram 脚本运行需要）。
 
 ## 定制文件（10 个，相对上游）
 
 | 文件（相对本目录） | 改动 |
 | --- | --- |
-| `natmapt/files/natmap.init` | 独立日志 + FIFO/`awk` 时间戳 + `logger` shim、`natmap_err` 校验错误入专用日志且恒返回 0、开机等 WAN（booted 标记 + 空指纹自愈）、`wan_refresh` 逐设备指纹（多 WAN 部分断线修复）、触发器（`config.change` / `firewall`→`fw_refresh` 哈希 + 实例条目守卫 / `interface.*`）、显式命令 `resync`/`restart_all`/`restart_instance`/`fw_refresh`、`respawn 3600 5 0`、状态文件按 `comm` 回收、`log_guard` 2MB/1000 行轮转 + 30 分钟心跳、DNAT 跳过无 zone 设备、可选脚本降级 |
-| `natmapt/files/natmap-update.sh` | 状态文件原子写 + 同 sid 死 PID 回收、REFRESH/通知/DDNS/custom 先于 RWFW 自重启（后台化）、按映射 key 去重（`.notified/.ddns/.custom`）、后台重试代际守卫（`.gen`）、Telegram 4xx rc=2 停止外层重试、RWFW 60s 内最多 2 次收敛保护 + `_cur` 空值守卫、`ulog` 显式优先 shim 绝对路径、notify 模板 sed 转义 + `<ip4p>` |
-| `natmapt/files/lib/natmap/bin/logger` | 回调输出写 `/var/log/natmap.log` 而非 syslog（新增） |
-| `natmapt/files/notify/Telegram` | HTTP 状态码校验、4xx rc=2 不重试、HTML 转义、jq 构造 payload、429 `retry_after` 退避、按 `bind_ifname` 标注运营商（可用 `notify_tokens` 的 `IFNAME_LABEL_*` 覆盖） |
-| `natmapt/files/client/qBittorrent` | curl 静默 + 超时/重试、Cookie 兼容 `SID`/`QBT_SID_<port>`、改端口 `-o /dev/null`、logout 由 `-I` 改 `-X POST`、空 cookie 返回 1 |
+| `natmapt/files/natmap.init` | 独立日志 + FIFO/`awk` 时间戳 + `logger` shim、`natmap_err` 校验错误入专用日志且恒返回 0、开机等 WAN（按 family 选 v4/v6，booted 标记在 `.wan_fp` 播种后置位 + 空指纹自愈）、`wan_refresh` 逐设备指纹（多 WAN 部分断线修复）、触发器（`config.change` / `firewall`→`fw_refresh` 先 reload 再重提交 / `interface.*`）、显式命令 `resync`/`restart_all`/`restart_instance`（服务已停走全量 start）/`fw_refresh`、`respawn 3600 5 0`、状态文件按 procd PID 回收（失败回退 `comm`）、`log_guard` 2MB/1000 行轮转（持日志锁）+ 24 小时心跳、DNAT 与 input rule 跳过无 zone 设备、`PUBPORT` local、仅全量 start 写 `.wan_fp`、日志 flock 与残留 FIFO 清理、`log_stdout`/`log_stderr` 生效、可选脚本降级 |
+| `natmapt/files/natmap-update.sh` | 状态文件原子写 + 同 sid 死 PID 回收、REFRESH/通知/DDNS/custom 先于 RWFW 自重启（后台化）、按映射 key 去重（`.notified/.ddns/.custom` 仅成功后写）、代际令牌 `.gen = 映射key\|调用$$`（REFRESH/custom 也校验）、通知模板 awk 单遍渲染、DDNS 用 `printf` 且空 `https_svcparams` 不塞参数、`_retry` 仅通知把 rc=2 当永久失败、RWFW 60s 内最多 2 次收敛保护 + 收敛清计数 + `_cur` 空值守卫、`ulog` 显式优先 shim 绝对路径 |
+| `natmapt/files/lib/natmap/bin/logger` | 回调输出写 `/var/log/natmap.log` 而非 syslog（新增）；`-t`/`-p` 缺参不死循环、支持 `--` 与 `-tTAG`；写入走日志 flock |
+| `natmapt/files/notify/Telegram` | HTTP 状态码校验、4xx rc=2 不重试、HTML 转义、jq 构造 payload（先检查 jq 存在与 payload 非空）、429 `retry_after` 退避（上限 300s）、日志绝对路径 shim + 锁定回退、按 `bind_ifname` 标注运营商（可用 `notify_tokens` 的 `IFNAME_LABEL_*` 覆盖） |
+| `natmapt/files/client/qBittorrent` | curl 静默 + 超时/重试、Cookie 兼容 `SID`/`QBT_SID_<port>`、改端口 `-o /dev/null`、logout 由 `-I` 改 `-X POST`、空 cookie 返回 1（本轮未改） |
 | `luci-app-natmapt/htdocs/.../view/natmap.js` | 全局 Reload → `resync`；行内 ↻ → `restart_instance` 并刷新 |
-| `luci-app-natmapt/htdocs/.../view/natmap/log.js` | 日志查看/过滤/暂停/清空（`stat` 比对，rpc 抖动不清屏）（新增）；界面词条已入 `po/zh_Hans/natmap.po` |
-| `luci-app-natmapt/htdocs/.../status/include/72_natmap.js` | 状态页加转发模式/目标/目标端口三列 |
+| `luci-app-natmapt/htdocs/.../view/natmap/log.js` | 日志查看/过滤/暂停/清空（`textContent` 渲染防 HTML 注入、`stat` 比对 `size:mtime:ctime:inode`、空文件提示、清空重置签名、rpc 抖动不清屏）（新增）；界面词条已入 `po/zh_Hans/natmap.po` |
+| `luci-app-natmapt/htdocs/.../status/include/72_natmap.js` | 状态页加转发模式/目标/目标端口三列；动态值 `%h` 转义；`forward_port=0` 显示当前公网端口；`uci.load` 失败不拖垮整块 |
 | `luci-app-natmapt/root/.../menu.d/luci-app-natmap.json` | firstchild + config/log 两个标签 |
-| `luci-app-natmapt/root/.../rpcd/acl.d/luci-app-natmap.json` | 显式命令逐条放行（含无参 `resync`/`restart_all` 精确条目）+ 日志文件 `/var/log` 与 `/tmp/log` 双路径 `list/read/write` |
+| `luci-app-natmapt/root/.../rpcd/acl.d/luci-app-natmap.json` | 显式命令逐条放行（含无参 `resync`/`restart_all` 精确条目）+ 日志文件 `/var/log` 与 `/tmp/log` 双路径 `list/read/write` + `cgi-io download` |
 
 其余文件（common.sh、Cloudflare、ntfy、Pushbullet、Pushover、Transmission、Deluge、
 ucode 后端、natcheck.sh）与上游 `ea551ff` / `1b023f9` 完全一致；`po/zh_Hans/natmap.po` 为上游 `1b023f9` 基础上追加定制界面词条。

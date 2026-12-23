@@ -1,10 +1,10 @@
-616c85db26ec5ba6fdb65e5ac69a1813ab53c1956544d9e3c74b073073c1a7df *natmapt/files/natmap.init
-a1ae3d051009a72057c0afd97ddc1a9fa00f4c6aa71372bd0806343b00ccc3a8 *natmapt/files/natmap-update.sh
-2128050a52c8fce10540f9385ac82e88dd00efe9efe8ed294e3fa8f826713595 *natmapt/files/lib/natmap/bin/logger
-2d8f8403b03319632015dc728ac870e8ca2ba035625443455b2782baba0a208a *natmapt/files/notify/Telegram
+8cfd5f6eb18960d9c00e0e3839eaaaf896c7aebe2975304572b08bd45e552109 *natmapt/files/natmap.init
+0d6b5cd07150d95b3cd9337d02687534a34bf2b79b4b08b049289cb569aedff4 *natmapt/files/natmap-update.sh
+5d037c8c635a31cf2d1c5d6b310317436740088eb7ba848b00d2a99ef8587648 *natmapt/files/lib/natmap/bin/logger
+0c870e2927172ca2a459cbd933478e1d9957c261127e3264088219b6e1f16fe7 *natmapt/files/notify/Telegram
 85246175312ce5b726b5e06b7dd6c892baabc3fe5224cc3d92584b62013aec69 *natmapt/files/client/qBittorrent
 fa76e56c556436f4f9d3808090a3c21026636bfea8fd12e6f95f1274fe6d92f7 *luci-app-natmapt/htdocs/luci-static/resources/view/natmap.js
-1158e83b05a1b6f82b04706aa4904f7d292f2c22b36da3813a896cac6296a6dc *luci-app-natmapt/htdocs/luci-static/resources/view/natmap/log.js
-5e9ff71f9676d204a5067cf3144b933064e4c8998fa2f06f81c4191aca34b2e5 *luci-app-natmapt/htdocs/luci-static/resources/view/status/include/72_natmap.js
+ab4b0e6d9f7202e5213c81180ef0fe52d0b4382675e686253ff0010fd2c76fee *luci-app-natmapt/htdocs/luci-static/resources/view/natmap/log.js
+b70b4fa2372b1dabf1c9fa8e9439c25c178c66753b6f64bd189ec27cf8f46355 *luci-app-natmapt/htdocs/luci-static/resources/view/status/include/72_natmap.js
 2f9c3111f67a5fbf35de6468ba87e3a85f8a9a95be4a6765c27733957d05fb79 *luci-app-natmapt/root/usr/share/luci/menu.d/luci-app-natmap.json
-d720816c72588f43863aaadb64dfa55837d67bc5963feaa891548a7b3b386e58 *luci-app-natmapt/root/usr/share/rpcd/acl.d/luci-app-natmap.json
+991c8a507cf4395b88fe03ab50bb4375cb305ead978989b56651e90f57c94ccc *luci-app-natmapt/root/usr/share/rpcd/acl.d/luci-app-natmap.json

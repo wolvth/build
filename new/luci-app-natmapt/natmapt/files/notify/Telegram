@@ -34,9 +34,15 @@ INIT_GLOBAL_VAR TOKEN CHAT_ID CUESTOM_PROXY
 eval "$tokens"
 
 log() {
-	# 走设备 logger shim，落到 /var/log/natmap.log（与 natmap 其他日志同处）
-	logger -t NATMAP-NOTIFY "$*" 2>/dev/null || \
-		echo "$(date '+%Y-%m-%d %H:%M:%S') [NATMAP-NOTIFY] $*" >>/var/log/natmap.log 2>/dev/null || true
+	# Prefer the absolute logger shim path so manual runs (no shim in PATH)
+	# still land in the dedicated log; fall back to a locked direct append.
+	if [ -x /usr/lib/natmap/bin/logger ]; then
+		/usr/lib/natmap/bin/logger -t NATMAP-NOTIFY "$*" 2>/dev/null || true
+	else
+		local _lf="${NATMAP_LOG_FILE:-/var/log/natmap.log}"
+		mkdir -p /var/run/natmap 2>/dev/null
+		( flock 9 2>/dev/null; printf '[%s] [NATMAP-NOTIFY] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$_lf" ) 9>>/var/run/natmap/.log.lock 2>/dev/null || true
+	fi
 }
 
 # HTML 转义：parse_mode=HTML 时 & < > 必须转义，否则 Telegram 返回 400。
@@ -96,9 +102,17 @@ base="${custom_domain:-api.telegram.org}"
 url="https://${base}/bot${token}/sendMessage"
 
 # jq 构造请求体，避免正文含引号/换行时破坏 JSON
+if ! command -v jq >/dev/null 2>&1; then
+	log "jq 未安装，无法构造请求体"
+	exit 1
+fi
 payload=$(jq -n --arg chat_id "$chat_id" \
 	--arg text "$(html_escape "$text")" \
 	'{chat_id: $chat_id, text: $text, parse_mode: "HTML", disable_notification: false}')
+if [ -z "$payload" ]; then
+	log "jq 构造请求体失败"
+	exit 1
+fi
 
 # 代理：兼容官方脚本的拼写 CUESTOM_PROXY（typo）
 if [ -n "$CUESTOM_PROXY" ]; then
@@ -151,7 +165,7 @@ while :; do
 		;;
 	esac
 
-	[ "$wait_s" -gt 60 ] 2>/dev/null && wait_s=60
+	[ "$wait_s" -gt 300 ] 2>/dev/null && wait_s=300
 
 	if [ "$attempt" -ge "$max_attempts" ]; then
 		log "达到最大尝试次数(${max_attempts}), 发送失败: HTTP ${status} ${detail}"

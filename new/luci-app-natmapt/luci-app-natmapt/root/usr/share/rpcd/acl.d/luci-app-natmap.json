@@ -2,6 +2,7 @@
 	"luci-app-natmap": {
 		"description": "Grant access to LuCI app natmap",
 		"read": {
+			"cgi-io": [ "download" ],
 			"file": {
 				"/etc/natmap/client": [ "list" ],
 				"/etc/natmap/notify": [ "list" ],

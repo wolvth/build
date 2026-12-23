@@ -34,7 +34,7 @@ define Package/natmapt
   CATEGORY:=Network
   TITLE:=TCP/UDP port mapping tool for full cone NAT (customized)
   URL:=https://github.com/muink/openwrt-natmapt
-  DEPENDS:=+curl +jsonfilter +bash
+  DEPENDS:=+curl +jsonfilter +bash +jq
   PROVIDES:=natmap
 endef
 

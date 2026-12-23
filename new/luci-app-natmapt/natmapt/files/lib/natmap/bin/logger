@@ -6,12 +6,20 @@ LOG_FILE="${NATMAP_LOG_FILE:-/var/log/natmap.log}"
 tag=""
 while [ "$#" -gt 0 ]; do
         case "$1" in
-                -t) tag="${2:-}"; shift 2 ;;
-                -p) shift 2 ;;
+                -t)
+                        if [ "$#" -ge 2 ]; then tag="$2"; shift 2; else shift; fi
+                        ;;
+                -t?*) tag="${1#-t}"; shift ;;
+                -p)
+                        if [ "$#" -ge 2 ]; then shift 2; else shift; fi
+                        ;;
+                -p?*) shift ;;
                 -s) shift ;;
+                --) shift; break ;;
                 -*) shift ;;
                 *) break ;;
         esac
 done
-printf '[%s] %s%s\n' "$(date '+%Y-%m-%d %H:%M:%S')" \
-        "${tag:+[$tag] }" "$*" >> "$LOG_FILE"
+mkdir -p /var/run/natmap 2>/dev/null
+( flock 9 2>/dev/null; printf '[%s] %s%s\n' "$(date '+%Y-%m-%d %H:%M:%S')" \
+        "${tag:+[$tag] }" "$*" >> "$LOG_FILE" ) 9>>/var/run/natmap/.log.lock 2>/dev/null
