@@ -171,7 +171,6 @@ var CodeMirrorTextValue = form.TextValue.extend({
 							if (line.trim().startsWith('#') || line.trim().startsWith('//')) return line;
 							line = line.replace(/\s*->\s*/g, ' -> ');
 							line = line.replace(/\s*&&\s*/g, ' && ');
-							line = line.replace(/(['"])([a-zA-Z0-9_-]+)\1/g, function(m, q, w) { return w; });
 							return line.trimEnd();
 						});
 						editor.setValue(formatted.join('\n'));

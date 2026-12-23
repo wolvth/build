@@ -618,6 +618,9 @@ var statusWidget = baseclass.extend({
 							E("p", "\u2717 " + _("Update failed. Check /var/log/dae/dae.log")), 8000, "error");
 						return;
 					}
+					// 重试成功后后端已清 .failed，同步移除静态生成的失败标记，避免与成功通知矛盾
+					var _failEl = document.getElementById("dae-last-update-failed");
+					if (_failEl) _failEl.remove();
 					if (lockField === "dae_updating") {
 						updateVersionLine(st.version);
 						if (typeof st.running !== "undefined") {
@@ -739,7 +742,7 @@ var statusWidget = baseclass.extend({
 				var which = [];
 				if (s.dae_update_failed) which.push(_("dae"));
 				if (s.geo_update_failed) which.push(_("Geo"));
-				failEl = E("span", { style: "color:#d33;font-size:.85em" },
+				failEl = E("span", { id: "dae-last-update-failed", style: "color:#d33;font-size:.85em" },
 					"\u2717 " + _("Last update failed (%s) \u2014 see /var/log/dae/dae.log").format(which.join(" / ")));
 			}
 

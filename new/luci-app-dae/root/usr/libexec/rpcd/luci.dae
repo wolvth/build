@@ -104,6 +104,10 @@ _do_download() {
             # （third_party 是改名前的旧渠道值，留着兼容存量 uci）
             sh "$INSTALLER" install-nightly >> "$LOG" 2>&1
             ;;
+        *)
+            echo "[download] unknown update channel: $channel" >> "$LOG"
+            return 1
+            ;;
     esac
 }
 
@@ -216,6 +220,7 @@ geo_mtime() {
 
 get_init_status() {
     local name="$1"
+    [ "$name" = "$NAME" ] || { print_json_bool "result" '0'; return; }
     local version channel
     version="$(get_version)"
     channel="$(get_update_channel)"
@@ -287,11 +292,20 @@ set_init_action() {
             ;;
         set_channel:*)
             local ch="${action#set_channel:}"
-            if [ -n "$ch" ]; then
-                uci set dae.config.update_channel="$ch" 2>/dev/null
-                uci commit dae 2>/dev/null
-            fi
-            print_json_bool "result" "1"
+            case "$ch" in
+                official|action|nightly|third_party)
+                    ensure_uci_config
+                    if uci set dae.config.update_channel="$ch" 2>/dev/null &&
+                       uci commit dae 2>/dev/null; then
+                        print_json_bool "result" "1"
+                    else
+                        print_json_bool "result" "0"
+                    fi
+                    ;;
+                *)
+                    print_json_bool "result" "0"
+                    ;;
+            esac
             ;;
         # 只做热重载。保存是前端 fs.write 直接写 /etc/dae/config.dae，不经过这里，
         # 所以"只保存不重载"就是点 Save（Save 本来就不 reload），别靠注释这行来关。

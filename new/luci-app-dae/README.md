@@ -74,7 +74,7 @@ CodeMirror 折叠跨刷新保持（`localStorage["luci-app-dae.config.folds"]`�
 ### 更新链路（`installer.sh`）
 
 nightly 固定 tag、CDN 回退、geo 三源、断点续传 `-C -`、下载总预算、
-`.lock.pid` 更新锁与中断自愈。下载全部在 `stop_dae` **之前**，弱网不增加停机时间。
+`.lock` 更新锁（PID 另存 `.lock.pid`）与中断自愈。下载全部在 `stop_dae` **之前**，弱网不增加停机时间。
 
 ### 后端
 
@@ -103,7 +103,7 @@ nightly 固定 tag、CDN 回退、geo 三源、断点续传 `-C -`、下载总�
 | 一次更新最坏 | **2400s ≈ 40 分钟** |
 | 死链判定 | 30 秒内平均速度低于 1KB/s 立即失败 |
 | geo 源顺序 | GitHub Release → GitHub raw(release 分支) → jsDelivr |
-| 更新锁 | `/var/run/dae-update.lock.pid`，只读接口用 `kill -0` 判断存活 |
+| 更新锁 | `/var/run/dae-update.lock`，PID 另存 `.lock.pid`；只读接口扫 `/proc` cmdline 判活，仅 `lock_stale` 用 `kill -0` |
 
 `jsDelivr @release` 的大文件 dat 缓存比 `.sha256sum` 慢一拍，实测会给出
 「旧 dat + 新 sum」，只算形式上的兜底；校验会挡住坏文件，不会误装。

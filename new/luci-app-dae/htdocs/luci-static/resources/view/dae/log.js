@@ -344,16 +344,17 @@ return baseclass.extend({
             });
         }
 
+        // 日志倒序显示（最新在顶）：tail = 最新 = 顶部，head = 最旧 = 底部
         var scrollDownButton = E('button', { 'id': 'scrollDownButton', 'class': 'cbi-button cbi-button-neutral' }, _('Scroll to tail'));
         scrollDownButton.addEventListener('click', function () {
             var lc = document.getElementById('log_textarea');
-            if (lc) lc.scrollTop = lc.scrollHeight;
+            if (lc) lc.scrollTop = 0;
         });
 
         var scrollUpButton = E('button', { 'id': 'scrollUpButton', 'class': 'cbi-button cbi-button-neutral' }, _('Scroll to head'));
         scrollUpButton.addEventListener('click', function () {
             var lc = document.getElementById('log_textarea');
-            if (lc) lc.scrollTop = 0;
+            if (lc) lc.scrollTop = lc.scrollHeight;
         });
 
         var clearFilterButton = E('button', { 'id': 'clearFilterButton', 'class': 'cbi-button cbi-button-neutral' }, _('Clear Filter'));
