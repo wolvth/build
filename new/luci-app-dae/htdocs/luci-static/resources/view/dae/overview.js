@@ -328,7 +328,7 @@ return view.extend({
 					'href': 'http://' + window.location.hostname + ':9527/ui/',
 					'target': '_blank',
 					'rel': 'noopener noreferrer',
-					'style': 'margin-left:10px;vertical-align:middle;font-size:.75em;padding:2px 8px;line-height:1.4;font-weight:normal;background:#2e7d32;border-color:#2e7d32;color:#fff'
+					'style': 'margin-left:10px;vertical-align:middle;font-size:12px;padding:1px 7px;line-height:1.3;font-weight:normal;background:#2e7d32;border-color:#2e7d32;color:#fff'
 				}, _('Open Doona')));
 			}
 			var header = E('div', { 'class': 'cbi-map' }, [
