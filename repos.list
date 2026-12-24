@@ -1,6 +1,10 @@
 https://github.com/immortalwrt/luci/tree/master/applications/luci-app-cpufreq
 https://github.com/immortalwrt/immortalwrt/tree/master/package/emortal/cpufreq
 
+https://github.com/coolsnowwolf/lede/tree/master/package/kernel/r8152
+https://github.com/killadm/luci-app-fakesip
+https://github.com/killadm/luci-app-fakehttp
+
 https://github.com/destan19/OpenAppFilter
 
 # AmneziaWG (kernel module + tools + LuCI), OpenWrt 25.12+
