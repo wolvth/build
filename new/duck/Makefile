@@ -6,14 +6,14 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=duck
 # APK 版本号必须用下划线分隔 rc，例如 1.1.0_rc1
-PKG_VERSION:=2.1.1
+PKG_VERSION:=2.1.3
 PKG_RELEASE:=1
 
-UPSTREAM_VERSION:=v2.1.1
+UPSTREAM_VERSION:=v2.1.3
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).zip
 PKG_SOURCE_URL:=https://github.com/daeuniverse/dae/releases/download/$(UPSTREAM_VERSION)/dae-full-src.zip?
-PKG_HASH:=skip
+PKG_HASH:=c0373588bbaaabcc9a48d4ba7738febe7b405f06f839695307035d5ba3aca6e3
 
 PKG_LICENSE:=AGPL-3.0-only
 PKG_LICENSE_FILE:=LICENSE
@@ -24,7 +24,7 @@ PKG_BUILD_PARALLEL:=1
 PKG_BUILD_FLAGS:=no-mips16
 
 GO_PKG:=github.com/daeuniverse/dae
-GO_PKG_EXCLUDES:=control/kern/tests
+GO_PKG_EXCLUDES:=control/kern/tests go-mod
 GO_PKG_LDFLAGS_X:= \
 	$(GO_PKG)/cmd.Version=$(PKG_VERSION) \
 	$(GO_PKG)/common/consts.MaxMatchSetLen_=1024
@@ -83,6 +83,13 @@ duck_CFLAGS:= \
 	-DMAX_MATCH_SET_LEN=1024 \
 	-I$(BPF_HEADERS_DIR)/tools/lib \
 	-I$(BPF_HEADERS_DIR)/arch/$(BPF_KARCH)/include/asm/mach-generic
+
+# v2.1.3 full-src zip bundles an offline go-mod cache; drop it from the build
+# tree so golang-build.sh does not treat module cache dirs as Go packages.
+define Build/Prepare
+	$(call Build/Prepare/Default)
+	rm -rf $(PKG_BUILD_DIR)/go-mod
+endef
 
 define Build/Compile
 	( \
