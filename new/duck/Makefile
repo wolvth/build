@@ -19,7 +19,7 @@ PKG_LICENSE:=AGPL-3.0-only
 PKG_LICENSE_FILE:=LICENSE
 PKG_MAINTAINER:=JohnsonRan <me@ihtw.moe>
 
-PKG_BUILD_DEPENDS:=golang/host bpf-headers
+PKG_BUILD_DEPENDS:=golang1.27/host bpf-headers
 PKG_BUILD_PARALLEL:=1
 PKG_BUILD_FLAGS:=no-mips16
 
