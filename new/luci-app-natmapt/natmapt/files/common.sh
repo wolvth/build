@@ -3,7 +3,11 @@
 #
 # depends curl jsonfilter
 
-CURL="$(command -v natmap-curl)"
+# natmap-curl is normally a symlink to curl maintained by postinst/uci-defaults.
+# Fall back to curl directly when the symlink is missing or dangling (e.g.
+# before first reboot or a manual prerm run during package upgrade).
+CURL="$(command -v natmap-curl 2>/dev/null)"
+[ -x "$CURL" ] || CURL="$(command -v curl)"
 
 # JSON_EXPORT <json>
 JSON_EXPORT() {

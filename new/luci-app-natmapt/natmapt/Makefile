@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 #
-# natmapt core: upstream muink/openwrt-natmapt 7ee3bcb + local customizations.
+# natmapt core: upstream muink/openwrt-natmapt ea551ff + local customizations.
 # LuCI UI lives in the sibling luci-app-natmapt package.
 
 include $(TOPDIR)/rules.mk
@@ -51,6 +51,18 @@ endef
 define Package/natmapt/prerm
 #!/bin/sh
 rm -f "$$IPKG_INSTROOT/usr/bin/natmap-curl"
+exit 0
+endef
+
+define Package/natmapt/postinst
+#!/bin/sh
+# Recreate natmap-curl immediately on install/upgrade; uci-defaults alone only
+# runs on the next boot, which would leave CURL empty after `apk upgrade`.
+[ -n "$$IPKG_INSTROOT" ] || {
+	if [ -x /usr/bin/curl ]; then
+		ln -sf /usr/bin/curl /usr/bin/natmap-curl
+	fi
+}
 exit 0
 endef
 

@@ -222,9 +222,15 @@ fwmark_match() {
 }
 
 natmap_instance() {
-        # Local so a recovered dynamic port can never leak into the next
-        # section: config_foreach calls this function in the same shell.
-        local PUBPORT
+        # Explicit initializer inherits an exported PUBPORT from update.sh
+        # (plain `local PUBPORT` resets it to empty in bash). Still function
+        # scoped, so it never leaks into the next section of config_foreach.
+        local PUBPORT="${PUBPORT:-}"
+        # Only trust numeric ports in 1..65535 (env or status file).
+        case "$PUBPORT" in
+                ''|*[!0-9]*) PUBPORT="" ;;
+                *) [ "$PUBPORT" -ge 1 ] && [ "$PUBPORT" -le 65535 ] || PUBPORT="" ;;
+        esac
 
         # A dynamic forward port (forward_port=0) is only known at runtime:
         # update.sh exports PUBPORT when it re-submits that instance. A plain
@@ -233,16 +239,19 @@ natmap_instance() {
         # restarts the instance, which is exactly what a stable redial must
         # avoid. Recover the last public port from this section's live status
         # file so the re-submitted definition stays identical.
-        if [ "$forward" = 1 -a "$forward_mode" = "dnat" -a "$forward_port" = 0 -a -z "$PUBPORT" ]; then
-                local _sf _sp
+        if [ "$forward" = 1 ] && [ "$forward_mode" = "dnat" ] && [ "$forward_port" = 0 ] && [ -z "$PUBPORT" ]; then
+                local _sf _sp _cport
                 for _sf in "$STATUS_PATH"/*.json; do
                         [ -f "$_sf" ] || continue
                         [ "$(jsonfilter -q -i "$_sf" -e '@.sid' 2>/dev/null)" = "$1" ] || continue
                         _sp="${_sf##*/}"; _sp="${_sp%.json}"
                         [ -r "/proc/$_sp/comm" ] && \
                                 [ "$(cat "/proc/$_sp/comm" 2>/dev/null)" = "natmap" ] || continue
-                        PUBPORT="$(jsonfilter -q -i "$_sf" -e '@.port' 2>/dev/null)"
-                        [ -n "$PUBPORT" ] && break
+                        _cport="$(jsonfilter -q -i "$_sf" -e '@.port' 2>/dev/null)"
+                        case "$_cport" in ''|*[!0-9]*) continue ;; esac
+                        [ "$_cport" -ge 1 ] && [ "$_cport" -le 65535 ] || continue
+                        PUBPORT="$_cport"
+                        break
                 done
         fi
 
@@ -273,7 +282,7 @@ natmap_instance() {
                 _log_fifo=1; _log_redir="2> \$F"; _log_direct="2>> '$LOG_FILE'"
         fi
         if [ "$_log_fifo" = 1 ]; then
-                _wrap="export PATH='/usr/lib/natmap/bin:/usr/sbin:/usr/bin:/sbin:/bin'; for _old in /var/run/natmap/.log.*; do [ -e \"\$_old\" ] || continue; _op=\"\${_old##*.log.}\"; [ -d \"/proc/\$_op\" ] || rm -f \"\$_old\"; done; F=/var/run/natmap/.log.\$\$; rm -f \$F; mkfifo \$F || exec \"\$@\" $_log_direct; ( awk '{ printf \"[%s] %s\\n\", strftime(\"%Y-%m-%d %H:%M:%S\"), \$0; fflush() }' < \$F | while IFS= read -r _l; do ( flock 9 2>/dev/null; printf '%s\\n' \"\$_l\" >> '$LOG_FILE' ) 9>>'$LOG_LOCK' 2>/dev/null; done; rm -f \$F ) & exec \"\$@\" $_log_redir"
+                _wrap="export PATH='/usr/lib/natmap/bin:/usr/sbin:/usr/bin:/sbin:/bin'; for _old in $STATUS_PATH/.log.[0-9]*; do [ -e \"\$_old\" ] || continue; _op=\"\${_old##*.log.}\"; case \"\$_op\" in ''|*[!0-9]*) continue ;; esac; [ -d \"/proc/\$_op\" ] || rm -f \"\$_old\"; done; F=$STATUS_PATH/.log.\$\$; rm -f \$F; mkfifo \$F || exec \"\$@\" $_log_direct; ( awk '{ printf \"[%s] %s\\n\", strftime(\"%Y-%m-%d %H:%M:%S\"), \$0; fflush() }' < \$F | while IFS= read -r _l; do ( flock 9 2>/dev/null; printf '%s\\n' \"\$_l\" >> '$LOG_FILE' ) 9>>'$LOG_LOCK' 2>/dev/null; done; rm -f \$F ) & exec \"\$@\" $_log_redir"
         else
                 _wrap="export PATH='/usr/lib/natmap/bin:/usr/sbin:/usr/bin:/sbin:/bin'; exec \"\$@\""
         fi
@@ -444,18 +453,22 @@ natmap_instance() {
 # The list is sorted so the fingerprint does not depend on the order the
 # sections happen to appear in /etc/config/natmap.
 wan_fingerprint() {
-        local dev idx addr devs
+        local dev idx addr v6addr devs wan_dev="" wan6_dev="" V6_DEVICES=""
 
         REQUIRED_IFACES=""
+        REQUIRED_V6_IFACES=""
         UNPINNED=0
+        UNPINNED_V6=0
         config_foreach _collect_required_ifaces "$NATMAPSECTION"
 
         if [ "$UNPINNED" -gt 0 ]; then
-                local wan_dev wan6_dev
-                [ -n "$DEF_WAN" ] && network_get_device wan_dev "$DEF_WAN" 2>/dev/null
-                [ -n "$DEF_WAN6" ] && network_get_device wan6_dev "$DEF_WAN6" 2>/dev/null
+                [ -n "${DEF_WAN:-}" ] && network_get_device wan_dev "$DEF_WAN" 2>/dev/null
+                [ -n "${DEF_WAN6:-}" ] && network_get_device wan6_dev "$DEF_WAN6" 2>/dev/null
                 REQUIRED_IFACES="$REQUIRED_IFACES $wan_dev $wan6_dev"
         fi
+
+        V6_DEVICES="$REQUIRED_V6_IFACES"
+        [ "${UNPINNED_V6:-0}" -gt 0 ] && V6_DEVICES="$V6_DEVICES $wan6_dev"
 
         devs="$(printf '%s\n' $REQUIRED_IFACES | sed '/^$/d' | sort -u)"
 
@@ -463,6 +476,19 @@ wan_fingerprint() {
                 [ -d "/sys/class/net/$dev" ] || continue
                 addr=$(ip -o -4 addr show dev "$dev" 2>/dev/null | \
                         awk '{print $4}' | cut -d/ -f1 | tr '\n' ',')
+                # IPv6 addresses are only fingerprinted for interfaces used by
+                # enabled IPv6 sections (plus default WAN6 for unpinned IPv6
+                # sections), so privacy/temporary address churn on unrelated
+                # interfaces cannot trigger extra resyncs. Note: IPv4-only
+                # sections on the same device share its fingerprint, and IPv6
+                # WAN redials normally also change ifindex/IPv4.
+                case " $V6_DEVICES " in
+                        *" $dev "*)
+                                v6addr=$(ip -o -6 addr show dev "$dev" scope global 2>/dev/null | \
+                                        awk '$0 !~ /temporary|deprecated/ {print $4}' | cut -d/ -f1 | tr '\n' ',')
+                                addr="${addr}${v6addr}"
+                        ;;
+                esac
                 [ -n "$addr" ] || continue
                 idx=$(cat "/sys/class/net/$dev/ifindex" 2>/dev/null)
                 printf '%s=%s:%s\n' "$dev" "$idx" "$addr"
@@ -494,9 +520,11 @@ wan_refresh() {
                 # seeded an empty file, instances then burned their respawn
                 # budget and procd stopped them. This event is the first real
                 # WAN state, so re-submit the definition to bring them back.
-                printf '%s' "$now" > "$fp"
                 natmap_log "first WAN fingerprint after boot, resyncing service"
-                reload
+                # Commit the fingerprint only after reload succeeds so a
+                # failed reload is retried on the next interface event.
+                reload || return $?
+                printf '%s' "$now" > "$fp" 2>/dev/null
                 return 0
         fi
         [ "$now" = "$old" ] && return 0
@@ -521,9 +549,9 @@ wan_refresh() {
         done
         [ "$_only_removed" = 1 ] && return 0
 
-        printf '%s' "$now" > "$fp"
         natmap_log "WAN address/ifindex changed, refreshing firewall data"
-        reload
+        reload || return $?
+        printf '%s' "$now" > "$fp" 2>/dev/null
 }
 
 clear_status_files() {
@@ -757,11 +785,18 @@ _collect_required_ifaces() {
                         *" $iface "*) ;;
                         *) REQUIRED_IFACES="$REQUIRED_IFACES $iface" ;;
                 esac
+                if [ "$family" = "ipv6" ]; then
+                        case " ${REQUIRED_V6_IFACES:-} " in
+                                *" $iface "*) ;;
+                                *) REQUIRED_V6_IFACES="${REQUIRED_V6_IFACES:-} $iface" ;;
+                        esac
+                fi
         else
                 # Enabled but no bind_ifname: this section binds whatever the
                 # default WAN resolves to. Counted so wan_fingerprint() knows
                 # to merge that device in.
                 UNPINNED=$((UNPINNED + 1))
+                [ "$family" = "ipv6" ] && UNPINNED_V6=$(( ${UNPINNED_V6:-0} + 1 ))
         fi
 }
 

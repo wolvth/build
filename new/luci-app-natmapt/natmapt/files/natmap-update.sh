@@ -102,11 +102,13 @@ _tpl_render() {
 	json_add_string protocol "$protocol"
 	json_add_string inner_ip "$inner_ip"
 	# Write-then-rename: LuCI reads this file on every page load, and a partial
-	# read makes JSON.parse() throw, hiding the instance for one poll.
-	if json_dump > "$STATUS_PATH/$PPID.json.tmp" 2>/dev/null; then
-		mv -f "$STATUS_PATH/$PPID.json.tmp" "$STATUS_PATH/$PPID.json"
+	# read makes JSON.parse() throw, hiding the instance for one poll. Include
+	# callback $$ in the temp name so overlapping callbacks of the same natmap
+	# PID never write into each other's temp file.
+	if json_dump > "$STATUS_PATH/$PPID.json.tmp.$$" 2>/dev/null; then
+		mv -f "$STATUS_PATH/$PPID.json.tmp.$$" "$STATUS_PATH/$PPID.json"
 	else
-		rm -f "$STATUS_PATH/$PPID.json.tmp"
+		rm -f "$STATUS_PATH/$PPID.json.tmp.$$"
 	fi
 
 	# One UCI section maps to exactly one live natmap instance. procd can
@@ -140,14 +142,33 @@ _gen="$_mkey|$$"
 _state_set gen "$_gen"
 
 # Refresh client listen port (idempotent; backgrounded so an unreachable
-# client web UI cannot delay notify/DDNS/firewall updates).
+# client web UI cannot delay notify/DDNS/firewall updates). Bounded short
+# retry (3 attempts, 10s apart by default) so a briefly unreachable client
+# WebUI does not leave a stale listen port until the next mapping change.
+# Checks .gen before every attempt so superseded snapshots never write stale
+# ports into the client.
 if [ -n "$REFRESH" ]; then
 	(
-		[ "$(_state_get gen)" = "$_gen" ] || exit 0
+		_refresh_wait="${NATMAP_REFRESH_RETRY_SECS:-10}"
+		case "$_refresh_wait" in ''|*[!0-9]*) _refresh_wait=10 ;; esac
 		json_init
 		json_load "$REFRESH_PARAM"
 		json_add_int port "$port"
-		"$REFRESH" "$(json_dump)"
+		_rparam="$(json_dump)"
+		_r=0
+		while [ "$_r" -lt 3 ]; do
+			[ "$(_state_get gen)" = "$_gen" ] || {
+				ulog "REFRESH aborted: superseded by newer mapping"
+				exit 0
+			}
+			"$REFRESH" "$_rparam"
+			[ $? -eq 0 ] && exit 0
+			_r=$((_r + 1))
+			[ "$_r" -ge 3 ] && break
+			sleep "$_refresh_wait"
+		done
+		ulog "REFRESH failed after 3 attempts for $SECTIONID"
+		exit 1
 	) &
 fi
 
@@ -239,7 +260,24 @@ if [ -n "$RWFW" ]; then
 			export PUBPORT="$port" #PROCD_DEBUG=1
 			$INITD start "$SECTIONID"
 		else
-			ulog "RWFW restart suppressed for $SECTIONID: public port keeps changing (fw=$_cur now=$port, $_cnt changes within 60s); avoid random port range with forward_port=0 or use forward_mode=via"
+			ulog "RWFW restart suppressed for $SECTIONID: public port keeps changing (fw=$_cur now=$port, $_cnt changes within 60s); deferring reconcile for 60s (avoid random port range with forward_port=0 or use forward_mode=via)"
+			# Do not leave a stale firewall dest_port forever after suppression.
+			# Only the newest generation survives the cooldown: a superseded
+			# defer sees a different .gen and exits. If another path already
+			# converged dest_port meanwhile, procd sees no definition diff and
+			# does not restart the instance.
+			_defer_s="${NATMAP_RWFW_DEFER_SECS:-60}"
+			case "$_defer_s" in ''|*[!0-9]*|0) _defer_s=60 ;; esac
+			(
+				sleep "$_defer_s"
+				if [ "$(_state_get gen)" = "$_gen" ]; then
+					ulog "RWFW deferred reconcile for $SECTIONID (pubport=$port)"
+					export PUBPORT="$port"
+					$INITD start "$SECTIONID"
+				else
+					ulog "RWFW deferred reconcile skipped for $SECTIONID: superseded"
+				fi
+			) &
 		fi
 	elif [ -n "$_cur" ]; then
 		# Converged: forget the loop-guard counter so a later legitimate port
