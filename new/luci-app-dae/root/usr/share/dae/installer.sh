@@ -58,14 +58,16 @@ CURL_OPTS='-fsSL --connect-timeout 15 --max-time 300 --retry 2 --retry-delay 2 -
 # 这里给每个"下载目标"设总预算：用完就放弃，宁可这次不更新，也不让界面卡在"更新中"。
 # 预算模式下关闭 curl 内部重试（--retry 0）——换源本身就是重试，否则
 # "预算 600s" 会被 curl 自己的 3 次尝试撑回 904s，预算就形同虚设。
-DAE_DOWNLOAD_BUDGET=1200   # dae 二进制：直连 + CDN 回退共用
+DAE_DOWNLOAD_BUDGET=1200   # dae 二进制（zip + .dgst，含 CDN 回退）共用
 GEO_DOWNLOAD_BUDGET=600    # 单个 geo 资产：所有源（含校验）共用
 
 fetch() {
-    # 预算控制：调用方设 _FETCH_MAX_TIME，函数读完即清，避免泄漏到下一次调用
+    # 预算控制：_FETCH_MAX_TIME 用完即清；同时关掉 curl 内部重试，
+    # 否则每次尝试都能跑满 --max-time，预算上界被放大 3 倍。
     if [ -n "$_FETCH_MAX_TIME" ]; then
-        curl $CURL_OPTS --max-time "$_FETCH_MAX_TIME" "$@"
+        _fetch_max="$_FETCH_MAX_TIME"
         _FETCH_MAX_TIME=''
+        curl $CURL_OPTS --max-time "$_fetch_max" --retry 0 "$@"
     else
         curl $CURL_OPTS "$@"
     fi
@@ -94,7 +96,11 @@ run_timeout() {
     fi
     "$@" &
     _rt_pid=$!
-    ( sleep "$_rt_secs"; kill -9 "$_rt_pid" 2>/dev/null ) &
+    # TERM 时先杀自己的 sleep，避免残留孤儿
+    ( trap 'kill "$_rt_sleep" 2>/dev/null; exit 0' TERM;
+      sleep "$_rt_secs" & _rt_sleep=$!;
+      wait "$_rt_sleep";
+      kill -9 "$_rt_pid" 2>/dev/null ) &
     _rt_killer=$!
     if wait "$_rt_pid"; then _rt_rc=0; else _rt_rc=$?; fi
     kill "$_rt_killer" 2>/dev/null || true
@@ -215,7 +221,9 @@ CDN_PREFIX='https://github.abskoop.workers.dev/'
 download() {
     _dl_url="$1"
     _dl_out="$2"
-    _dl_deadline=$(( $(date +%s) + DAE_DOWNLOAD_BUDGET ))
+    # zip + .dgst + CDN 回退共用一份预算（download_dae 初始化一次）
+    [ -n "$_dae_budget_deadline" ] || _dae_budget_deadline=$(( $(date +%s) + DAE_DOWNLOAD_BUDGET ))
+    _dl_deadline=$_dae_budget_deadline
 
     _dl_left=$(( _dl_deadline - $(date +%s) ))
     _FP_MAX_TIME="$_dl_left"
@@ -405,6 +413,8 @@ check_online_version() {
     fi
 
     tmp="$(mktemp /tmp/dae.XXXXXX)"
+    # API 只回小 JSON，60s 足够，别让 --retry 2 拖成 904s
+    _FETCH_MAX_TIME=60
     if ! fetch "$api_url" -o "$tmp"; then
         echo "${RED}error: Failed to fetch release info from GitHub API.${RESET}"
         rm -f "$tmp"; exit 1
@@ -561,6 +571,7 @@ update_geosite() {
 # 下载、解包、试运行都放在停服之前：二进制跑不起来时 dae 仍在服务，
 # 不会出现"停了服务、换上坏二进制、起不来"的状态。
 download_dae() {
+    _dae_budget_deadline=''   # 本次二进制下载共用一份预算
     echo "${GREEN}[4/4] Downloading dae binary...${RESET}"
     echo "${GREEN}      URL: $dae_url${RESET}"
     download "$dae_url" "dae-linux-${MACHINE}.zip" || \
@@ -615,13 +626,17 @@ download_dae() {
 
 install_dae() {
     echo "${GREEN}Installing dae → /usr/bin/dae${RESET}"
-    if ! cp "$dae_new" /usr/bin/dae; then
+    # 先写同目录临时文件再 rename，避免中途断电/磁盘满留下半截 /usr/bin/dae
+    _dae_tmp='/usr/bin/dae.update-tmp'
+    rm -f "$_dae_tmp"
+    if ! cp "$dae_new" "$_dae_tmp" || ! chmod +x "$_dae_tmp" ||
+       ! mv -f "$_dae_tmp" /usr/bin/dae; then
         echo "${RED}error: cannot write /usr/bin/dae${RESET}"
+        rm -f "$_dae_tmp"
         # 原二进制没被替换，尽量把服务拉回来，别让它一直停着
         start_dae
         exit 1
     fi
-    chmod +x /usr/bin/dae
     rm -rf "$_dae_stage"
     echo "${GREEN}dae installed → /usr/bin/dae${RESET}"
 }
@@ -686,7 +701,7 @@ stop_dae() {
         sleep 1
     done
     if dae_running; then
-        echo "${RED}error: dae is still running after 60s — refusing to replace the binary.${RESET}"
+        echo "${RED}error: dae is still running after stop — refusing to replace the binary.${RESET}"
         echo "${YELLOW}       Old dae is still in place and running. Retry later, or reboot the router.${RESET}"
         exit 1
     fi
@@ -908,7 +923,7 @@ cd /tmp || { echo "${YELLOW}Cannot cd to /tmp${RESET}"; exit 1; }
 # 中途失败也要清掉安装阶段的临时目录与残留压缩包；_fp_pid 是还在跑的后台 curl。
 # EXIT trap 负责清理；INT/TERM 转成 exit，让脚本在清理后真正退出，而不是删完临时目录继续装。
 # 用 { kill || true; } 兜底，保证 set -e 下对已退出 pid 的 kill 不会中断清理。
-trap '[ -n "$_geo_stage" ] && rm -rf "$_geo_stage"; [ -n "$_dae_stage" ] && rm -rf "$_dae_stage"; rm -f dae-linux-*.zip dae-linux-*.zip.dgst; [ -n "$_fp_pid" ] && { kill "$_fp_pid" 2>/dev/null || true; }; cd "$current_dir"; true' EXIT
+trap '[ -n "$_geo_stage" ] && rm -rf "$_geo_stage"; [ -n "$_dae_stage" ] && rm -rf "$_dae_stage"; rm -f dae-linux-*.zip dae-linux-*.zip.dgst /usr/bin/dae.update-tmp; [ -n "$_fp_pid" ] && { kill "$_fp_pid" 2>/dev/null || true; }; cd "$current_dir"; true' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
