@@ -53,11 +53,16 @@ echo "$1" | sed -E "\
 }
 
 if [ -n "$output" ]; then
-	# Write-then-rename: a concurrent run or a page load must never see a
-	# half-written file, and a pre-created $output in sticky /tmp keeps its
-	# original owner through O_TRUNC. mv() re-points the name atomically.
-	_out_tmp="$output.tmp.$$"
-	cat <<- EOF > "$_out_tmp" && mv -f "$_out_tmp" "$output" || rm -f "$_out_tmp"
+	# Write-then-rename with a private temp file: mktemp() creates it with
+	# O_EXCL under an unpredictable name, so a pre-created file or symlink in
+	# sticky /tmp can neither be truncated nor followed; mv() then replaces
+	# $output atomically. Any failure exits non-zero so the caller can tell.
+	_out_tmp="$(mktemp "${output}.XXXXXX" 2>/dev/null)" || _out_tmp=""
+	if [ -z "$_out_tmp" ]; then
+		echo "natcheck: cannot create temp file for $output" >&2
+		exit 1
+	fi
+	cat <<- EOF > "$_out_tmp"
 	<table><tbody>
 	<tr><td>UDP TEST</td><td>TCP TEST</td></tr>
 	<tr>
@@ -70,5 +75,12 @@ if [ -n "$output" ]; then
 	</tr>
 	</tbody></table>
 	EOF
+	_cat_rc=$?
+	if [ "$_cat_rc" -eq 0 ]; then
+		chmod 644 "$_out_tmp" 2>/dev/null
+		mv -f "$_out_tmp" "$output" && exit 0
+	fi
+	rm -f "$_out_tmp"
+	exit 1
 fi
 #/usr/libexec/natmap/natcheck.sh stun.miwifi.com:3478 stunserver.stunprotocol.org:3478 3445 /tmp/natmap-natBehavior

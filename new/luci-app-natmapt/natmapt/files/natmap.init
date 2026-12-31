@@ -235,10 +235,12 @@ natmap_instance() {
         # A dynamic forward port (forward_port=0) is only known at runtime:
         # update.sh exports PUBPORT when it re-submits that instance. A plain
         # resync (e.g. after a WAN redial) carries no PUBPORT, so dest_port
-        # would fall back to 0 -- procd then sees a changed definition and
-        # restarts the instance, which is exactly what a stable redial must
-        # avoid. Recover the last public port from this section's live status
-        # file so the re-submitted definition stays identical.
+        # would fall back to 0 until the next mapping callback. (procd treats a
+        # dest_port-only change as firewall data update -- it does not restart
+        # the instance -- so the recovery is about keeping the DNAT rule
+        # correct across the resync, not about avoiding a restart.) Recover
+        # the last public port from this section's live status file so the
+        # re-submitted definition keeps the same dest_port.
         if [ "$forward" = 1 ] && [ "$forward_mode" = "dnat" ] && [ "$forward_port" = 0 ] && [ -z "$PUBPORT" ]; then
                 local _sf _sp _cport
                 for _sf in "$STATUS_PATH"/*.json; do
@@ -884,10 +886,12 @@ start_service() {
         local sid="$1"
 
         config_foreach validate_section_global "$GLOBALSECTION" define_global || return $?
-        # Disabled service: mark boot complete and bail BEFORE the interface
-        # wait, so a fresh install or disabled service never delays boot by
-        # up to BOOT_TIMEOUT seconds.
-        [ "${GLOBAL_enable:=0}" == "0" ] && { touch /tmp/.natmap_booted 2>/dev/null; return 0; }
+        # Disabled service: bail BEFORE the interface wait so a fresh install or
+        # disabled service never delays boot by up to BOOT_TIMEOUT seconds.
+        # Deliberately leave /tmp/.natmap_booted unset: wan_refresh stays idle
+        # while disabled (no .wan_fp seeded, no spurious reload/firewall event),
+        # and the first real enable in this boot still runs the boot wait.
+        [ "${GLOBAL_enable:=0}" == "0" ] && return 0
 
         # Only wait during actual boot (procd coldplug), not on uci commit / reload
         # /tmp/.natmap_booted is a one-shot marker: created after first successful start
@@ -917,8 +921,8 @@ start_service() {
         [ -n "$sid" ] || reap_removed_sections
 
         # Seed the WAN fingerprint only on a full start: a single-section
-        # restart (restart_instance / update.sh RWFW) must not overwrite the
-        # fingerprint while a wan_refresh for a real WAN change is pending.
+        # start (restart_instance / update.sh RWFW resubmit) must not overwrite
+        # the fingerprint while a wan_refresh for a real WAN change is pending.
         mkdir -p "$STATUS_PATH" 2>/dev/null
         if [ -z "$sid" ]; then
                 wan_fingerprint > "${STATUS_PATH}/.wan_fp" 2>/dev/null
@@ -974,10 +978,12 @@ start_service() {
 # instead of relying on the shape of reload()'s arguments (no argument vs
 # one empty string), which a UCI hook or cron job can easily get wrong.
 resync() {
-        # Re-submit the service definition only. procd diffs command/env/
-        # data/netdev and restarts JUST the changed instances. Orphan status
-        # files are reaped by update.sh when the replacement instance writes
-        # its own status, so no "sleep and guess" cleanup is needed here.
+        # Re-submit the service definition only. procd restarts JUST the
+        # instances whose command/env/netdev/file/... changed; a data-only
+        # change (e.g. DNAT dest_port) only refreshes the firewall data.
+        # Orphan status files are reaped by update.sh when the replacement
+        # instance writes its own status, so no "sleep and guess" cleanup is
+        # needed here.
         start
 }
 
@@ -1054,17 +1060,21 @@ service_started() { procd_set_config_changed firewall; }
 # Abort pending background notify/ddns/custom retries for stopped instance(s):
 # update.sh guards every retry against .gen.<sid>, so removing the marker makes
 # stale retries exit instead of firing after a stop/disable/restart.
-# Only .gen (abort tokens) and .rwfw (loop-guard counter) are cleared here.
-# The success markers .notified/.ddns/.custom MUST survive stop/restart:
-# update.sh promises "dedup across restarts", and restart_instance (LuCI
-# inline button) must not re-send an unchanged mapping's notify or re-run
-# custom scripts.
+# Clearing the success markers too keeps the documented force-refresh
+# semantics: a manual restart (restart_instance / restart_all / stop+start)
+# re-sends the current mapping's notification and re-runs DDNS/custom scripts.
+# procd-driven restarts (respawn, netdev ifindex change, reload with changed
+# env) do not run stop_service and stay deduplicated.
 stop_service() {
         local _sid="${1:-}"
         if [ -n "$_sid" ]; then
-                rm -f "$STATUS_PATH/.gen.$_sid" "$STATUS_PATH/.rwfw.$_sid" 2>/dev/null
+                rm -f "$STATUS_PATH/.gen.$_sid" "$STATUS_PATH/.notified.$_sid" \
+                      "$STATUS_PATH/.ddns.$_sid" "$STATUS_PATH/.custom.$_sid" \
+                      "$STATUS_PATH/.rwfw.$_sid" 2>/dev/null
         else
-                rm -f "$STATUS_PATH"/.gen.* "$STATUS_PATH"/.rwfw.* 2>/dev/null
+                rm -f "$STATUS_PATH"/.gen.* "$STATUS_PATH"/.notified.* \
+                      "$STATUS_PATH"/.ddns.* "$STATUS_PATH"/.custom.* \
+                      "$STATUS_PATH"/.rwfw.* 2>/dev/null
         fi
 }
 

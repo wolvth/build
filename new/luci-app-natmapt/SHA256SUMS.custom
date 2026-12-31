@@ -1,5 +1,5 @@
-d0f90923bc4ce8d9c55e8069de8e316d4a19f45ac199c7231d107757111a5fc2 *natmapt/files/natmap.init
-3ae0cad29c9c68143c6e84931444eec9d277ae00b05059b055b0345767f11343 *natmapt/files/natmap-update.sh
+32dba38cbbf66e5947e53ab14bf31a15ef7beafd6c391ea48cb6062d0548947c *natmapt/files/natmap.init
+b85802ae6ea23ea8f8d6a59e64639bc4c1294c10d2ce60eb17a48ffd50fa3cb9 *natmapt/files/natmap-update.sh
 af064e0a0813a0c2535af1185559a0dbf6ec31d93540eee9b928201542d59875 *natmapt/files/common.sh
 0f5e92ca504a0ef8c42f39477259d423bf026044f4ce828a7b8a8b5a25065890 *natmapt/files/lib/natmap/bin/logger
 0c870e2927172ca2a459cbd933478e1d9957c261127e3264088219b6e1f16fe7 *natmapt/files/notify/Telegram
@@ -10,4 +10,4 @@ b70b4fa2372b1dabf1c9fa8e9439c25c178c66753b6f64bd189ec27cf8f46355 *luci-app-natma
 2f9c3111f67a5fbf35de6468ba87e3a85f8a9a95be4a6765c27733957d05fb79 *luci-app-natmapt/root/usr/share/luci/menu.d/luci-app-natmap.json
 991c8a507cf4395b88fe03ab50bb4375cb305ead978989b56651e90f57c94ccc *luci-app-natmapt/root/usr/share/rpcd/acl.d/luci-app-natmap.json
 a5a5bb14739ff44ac4751d40da40b06cfc0e45db49393669afcf6e6dfd6d589b *natmapt/files/natmap.config
-c311d84bb00e71b7860fe5650b81c9038903ce16469cc4e972e2bdf25b33bfaf *luci-app-natmapt/root/usr/libexec/natmap/natcheck.sh
+3856bcc452836ab18edfab249889fc72fda42b5e0f49e8a96afcb85e0f210d78 *luci-app-natmapt/root/usr/libexec/natmap/natcheck.sh

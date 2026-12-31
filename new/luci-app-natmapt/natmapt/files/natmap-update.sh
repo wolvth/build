@@ -234,12 +234,19 @@ if [ -n "${CUSTOM_SCRIPT}" ]; then
 fi
 
 # Keep firewall dest_port(forward port) consistent with the public port.
-# Done LAST so the procd-triggered instance restart (definition changed) cannot
-# kill this callback before notify/DDNS/refresh/custom have been launched; the
-# new instance's callback is deduplicated by the .notified/.ddns/.custom state.
-# Guard against a restart loop: with a random port range (`a~b`) natmap picks a
-# new local port on every restart, which can change the public port again and
-# otherwise re-trigger this block forever.
+# Done LAST so the procd-triggered restart (when command/env/netdev changed)
+# cannot kill this callback before notify/DDNS/refresh/custom have been
+# launched; the new instance's callback is deduplicated by the
+# .notified/.ddns/.custom state.
+# `$INITD start "$sid"` with PUBPORT only changes the firewall data
+# (dest_port); procd does not restart an instance for a data-only change
+# (instance_config_changed ignores `data`), so the natmap process and its
+# public port normally stay as they are. The .rwfw counter is a defensive
+# bound for the remaining cases where the resubmitted definition does restart
+# the instance (e.g. a concurrent bind_ifname/netdev change) and the public
+# port keeps changing; after a data-only reconcile the .rwfw file is simply
+# left behind until the next change or stop_service (it is ignored once older
+# than 60s).
 if [ -n "$RWFW" ]; then
 	_cur="$($INITD info 2>/dev/null | jsonfilter -qe "@['$(basename $INITD)'].instances['$SECTIONID'].data.firewall[0].dest_port" 2>/dev/null)"
 	if [ -n "$_cur" ] && [ "$_cur" != "$port" ]; then
