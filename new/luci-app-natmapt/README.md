@@ -47,11 +47,13 @@ Telegram 加固通知脚本随核心包安装（上游拆成独立包，这里�
 
 > 打包注意项：核心内置 `Telegram` 与上游 feed 的 `natmapt-notify-script-telegram` 文件归属重叠（不要同时选中）。核心已声明 `+jq`，并通过 `postinst`（及 uci-defaults）创建 `/usr/bin/natmap-curl`，`common.sh` 在软链缺失时回退 `curl`；界面包已声明 `+natmapt` 与 `+coreutils-timeout`。
 
-## 定制文件（11 个，相对上游）
+## 定制文件（13 个，相对上游）
 
 | 文件（相对本目录） | 改动 |
 | --- | --- |
-| `natmapt/files/natmap.init` | 独立日志 + FIFO/`awk` 时间戳 + `logger` shim、`natmap_err` 校验错误入专用日志且恒返回 0、开机等 WAN（按 family 选 v4/v6，booted 标记在 `.wan_fp` 播种后置位 + 空指纹自愈）、`wan_refresh` 逐设备指纹（多 WAN 部分断线修复）、触发器（`config.change` / `firewall`→`fw_refresh` 先 reload 再重提交 / `interface.*`）、显式命令 `resync`/`restart_all`/`restart_instance`（服务已停走全量 start）/`fw_refresh`、`respawn 3600 5 0`、状态文件按 procd PID 回收（失败回退 `comm`）、`log_guard` 2MB/1000 行轮转（持日志锁）+ 24 小时心跳、DNAT 与 input rule 跳过无 zone 设备、`PUBPORT` local（带初值 `${PUBPORT:-}` 继承 update.sh 导出值，并做 1–65535 数值校验，不跨 section 泄漏）、仅全量 start 写 `.wan_fp`、`.wan_fp` 仅在 `reload` 成功后更新、日志 flock 与残留 FIFO 清理（`.log.[0-9]*` 只匹配数字后缀，不误删 `.log.lock`；`STATUS_PATH` 参数化）、IPv6 指纹仅对 IPv6 绑定设备采集（排除 temporary/deprecated 地址）、`log_stdout`/`log_stderr` 生效、可选脚本降级 |
+| `natmapt/files/natmap.init` | 独立日志 + FIFO/`awk` 时间戳 + `logger` shim、`natmap_err` 校验错误入专用日志且恒返回 0、开机等 WAN（按 family 选 v4/v6，booted 标记在 `.wan_fp` 播种后置位 + 空指纹自愈）、`wan_refresh` 逐设备指纹（多 WAN 部分断线修复）、触发器（`config.change` / `firewall`→`fw_refresh` 先 reload 再重提交 / `interface.*`）、显式命令 `resync`/`restart_all`/`restart_instance`（服务已停走全量 start）/`fw_refresh`、`respawn 3600 5 0`、状态文件按 procd PID 回收（失败回退 `comm`）、`log_guard` 2MB/1000 行轮转（持日志锁）+ 24 小时心跳、DNAT 与 input rule 跳过无 zone 设备、`PUBPORT` local（带初值 `${PUBPORT:-}` 继承 update.sh 导出值，并做 1–65535 数值校验，不跨 section 泄漏）、仅全量 start 写 `.wan_fp`、`.wan_fp` 仅在 `reload` 成功后更新、日志 flock 与残留 FIFO 清理（`.log.[0-9]*` 只匹配数字后缀，不误删 `.log.lock`；`STATUS_PATH` 参数化）、IPv6 指纹仅对 IPv6 绑定设备采集（排除 temporary/deprecated 地址）、`log_stdout`/`log_stderr` 生效、可选脚本降级、`wait_for_interfaces` 移到 global enable 检查之后（禁用/全新安装不再阻塞开机最长 60s）、auto 家族判定 `NEED_V6 -ge 1`（≥2 个 IPv6-only section 也正确等待 v6） |
+| `natmapt/files/natmap.config` | 三个示例 section 全部改 `enable '0'`（不随包自启）、删 librespeed 段重复的 `ddns_enable`、示例 port `114514`→`6881`（原值超 65535，被 datatype 校验拒绝） |
+| `luci-app-natmapt/root/usr/libexec/natmap/natcheck.sh` | NAT 测试结果文件 tmp+rename 原子写（防 /tmp 预创建竞态与并发半写） |
 | `natmapt/files/natmap-update.sh` | 状态文件原子写（`.tmp.$$` 防并发撞名）+ 同 sid 死 PID 回收、REFRESH/通知/DDNS/custom 先于 RWFW 自重启（后台化）、REFRESH 3 次/10s 有界重试且每次前校验代际、失败写日志、按映射 key 去重（`.notified/.ddns/.custom` 仅成功后写）、代际令牌 `.gen = 映射key\|调用$$`（REFRESH/custom 也校验）、通知模板 awk 单遍渲染、DDNS 用 `printf` 且空 `https_svcparams` 不塞参数、`_retry` 仅通知把 rc=2 当永久失败、RWFW 60s 内最多立即重启 2 次 + 超限后 60s 冷却一次性延迟收敛（`NATMAP_RWFW_DEFER_SECS` 可调，仅最新代际执行，已一致时 procd 不重启）+ `_cur` 空值守卫、`ulog` 显式优先 shim 绝对路径 |
 | `natmapt/files/common.sh` | `CURL` 优先取 `natmap-curl`，不存在或悬空软链时回退 `curl`（防 `apk upgrade` 后重启前软链缺失） |
 | `natmapt/files/lib/natmap/bin/logger` | 回调输出写 `/var/log/natmap.log` 而非 syslog（新增）；`-t`/`-p`/`-n`/`-P` 缺参不死循环或吞正文、支持 `--` 与 `-tTAG`；写入走日志 flock |
@@ -64,10 +66,10 @@ Telegram 加固通知脚本随核心包安装（上游拆成独立包，这里�
 | `luci-app-natmapt/root/.../rpcd/acl.d/luci-app-natmap.json` | 显式命令逐条放行（含无参 `resync`/`restart_all` 精确条目）+ 日志文件 `/var/log` 与 `/tmp/log` 双路径 `list/read/write` + `cgi-io download` |
 
 其余文件（Cloudflare、ntfy、Pushbullet、Pushover、Transmission、Deluge、
-ucode 后端、natcheck.sh）与上游 `ea551ff` / `1b023f9` 完全一致；`po/zh_Hans/natmap.po` 为上游 `1b023f9` 基础上追加定制界面词条。
+ucode 后端）与上游 `ea551ff` / `1b023f9` 完全一致；`po/zh_Hans/natmap.po` 为上游 `1b023f9` 基础上追加定制界面词条。
 校验值统一放在本目录 `SHA256SUMS.custom`。
 
-设备部署源 `/root/other/natmap` 另随附由本目录 `po/zh_Hans/natmap.po` 编译的 `natmap.zh-cn.lmo`，并把 `ucode/luci.natmap` 覆盖为上游 `1b023f9` 版本（与仓库一致，去掉 feed 新版的 `get_log`）；部署源操作见其 `README.md`。
+设备部署源（op `/root/other/natmap`）另随附由本目录 `po/zh_Hans/natmap.po` 编译的 `natmap.zh-cn.lmo`，并把 `ucode/luci.natmap` 覆盖为上游 `1b023f9` 版本（与仓库一致，去掉 feed 新版的 `get_log`）；部署源操作见其 `README.md`。natmap.config 与 natcheck.sh 属包源定制，设备端不单独覆盖（随下次包编译生效）。
 
 ## 上游与许可
 

@@ -53,7 +53,11 @@ echo "$1" | sed -E "\
 }
 
 if [ -n "$output" ]; then
-	cat <<- EOF > "$output"
+	# Write-then-rename: a concurrent run or a page load must never see a
+	# half-written file, and a pre-created $output in sticky /tmp keeps its
+	# original owner through O_TRUNC. mv() re-points the name atomically.
+	_out_tmp="$output.tmp.$$"
+	cat <<- EOF > "$_out_tmp" && mv -f "$_out_tmp" "$output" || rm -f "$_out_tmp"
 	<table><tbody>
 	<tr><td>UDP TEST</td><td>TCP TEST</td></tr>
 	<tr>
